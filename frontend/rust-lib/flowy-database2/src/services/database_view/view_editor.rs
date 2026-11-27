@@ -4,9 +4,9 @@ use std::sync::Arc;
 
 use super::{DatabaseViewChanged, notify_did_update_calculation};
 use crate::entities::{
-  CalculationChangesetNotificationPB, CalendarEventPB, CreateRowPayloadPB, DatabaseLayoutMetaPB,
-  DatabaseLayoutSettingPB, DeleteSortPayloadPB, FieldSettingsChangesetPB, FieldType,
-  GroupChangesPB, GroupPB, InsertedRowPB, LayoutSettingChangeset, LayoutSettingParams,
+  CalculationChangesetNotificationPB, CalculationType, CalendarEventPB, CreateRowPayloadPB,
+  DatabaseLayoutMetaPB, DatabaseLayoutSettingPB, DeleteSortPayloadPB, FieldSettingsChangesetPB,
+  FieldType, GroupChangesPB, GroupPB, InsertedRowPB, LayoutSettingChangeset, LayoutSettingParams,
   RemoveCalculationChangesetPB, ReorderSortPayloadPB, RowMetaPB, RowsChangePB,
   SortChangesetNotificationPB, SortPB, UpdateCalculationChangesetPB, UpdateSortPayloadPB,
 };
@@ -703,37 +703,10 @@ impl DatabaseViewEditor {
   }
 
   pub async fn v_update_calculate(&self, field_id: &str) -> Option<()> {
-    let field = self.delegate.get_field(field_id).await?;
-    let cal = self
-      .delegate
-      .get_calculation(&self.view_id, &field.id)
-      .await?;
-
-    let cells = self
-      .delegate
-      .get_cells_for_field(&self.view_id, field_id)
-      .await
-      .into_iter()
-      .flat_map(|row_cell| row_cell.cell.map(Arc::new))
-      .collect::<Vec<_>>();
-
-    let changes = self
+    self
       .calculations_controller
-      .handle_cells_changed(&field, &cal, cells)
+      .handle_cell_changed(field_id.to_owned())
       .await;
-
-    if !changes.is_empty() {
-      let notification = CalculationChangesetNotificationPB::from_update(&self.view_id, changes);
-      if let Err(_err) = self
-        .notifier
-        .send(DatabaseViewChanged::CalculationValueNotification(
-          notification,
-        ))
-      {
-        error!("Failed to send CalculationValueNotification");
-      }
-    }
-
     None
   }
 
@@ -814,11 +787,19 @@ impl DatabaseViewEditor {
     let calculation_id = params
       .calculation_id
       .unwrap_or_else(gen_database_calculation_id);
-    let calculation = Calculation::none(
+    let mut calculation = Calculation::none(
       calculation_id,
       params.field_id,
       Some(params.calculation_type.value()),
     );
+    if params.calculation_type == CalculationType::Custom {
+      calculation.formula = Some(
+        self
+          .calculations_controller
+          .bind_custom_formula(&params.formula)
+          .await?,
+      );
+    }
 
     let changeset = self
       .calculations_controller
@@ -828,7 +809,7 @@ impl DatabaseViewEditor {
     if let Some(changeset) = changeset {
       if !changeset.insert_calculations.is_empty() {
         for insert in changeset.insert_calculations.clone() {
-          let calculation: Calculation = Calculation::from(&insert);
+          let calculation = calculation.with_value(insert.value);
           self
             .delegate
             .update_calculation(&params.view_id, calculation)

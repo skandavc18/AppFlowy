@@ -3,9 +3,11 @@ use std::{
   sync::Arc,
 };
 
+use collab_database::fields::Field;
 use flowy_derive::{ProtoBuf, ProtoBuf_Enum};
 use serde_repr::{Deserialize_repr, Serialize_repr};
 
+use crate::services::formula::{Formula, FormulaMode};
 use crate::{entities::FieldType, impl_into_calculation_type, services::calculations::Calculation};
 
 #[derive(Eq, PartialEq, ProtoBuf, Debug, Default, Clone)]
@@ -21,6 +23,25 @@ pub struct CalculationPB {
 
   #[pb(index = 4)]
   pub value: String,
+
+  #[pb(index = 5)]
+  pub formula: String,
+}
+
+impl CalculationPB {
+  pub fn from_calculation(calculation: &Calculation, fields: &[Field]) -> Self {
+    let mut pb = Self::from(calculation);
+    if let Some(formula) = &calculation.formula {
+      match formula.display_source(fields, FormulaMode::Calculation) {
+        Ok(source) => pb.formula = source,
+        Err(error) => {
+          tracing::error!(%error, "Failed to read a custom calculation formula");
+          pb.value = error.to_string();
+        },
+      }
+    }
+    pb
+  }
 }
 
 impl std::convert::From<&CalculationPB> for Calculation {
@@ -32,6 +53,10 @@ impl std::convert::From<&CalculationPB> for Calculation {
       field_id: calculation.field_id.clone(),
       calculation_type,
       value: calculation.value.clone(),
+      formula: (!calculation.formula.is_empty()).then(|| Formula {
+        source: calculation.formula.clone(),
+        columns: Default::default(),
+      }),
     }
   }
 }
@@ -45,20 +70,18 @@ impl std::convert::From<&Calculation> for CalculationPB {
       field_id: calculation.field_id.clone(),
       calculation_type,
       value: calculation.value.clone(),
+      formula: calculation
+        .formula
+        .as_ref()
+        .map(|formula| formula.source.clone())
+        .unwrap_or_default(),
     }
   }
 }
 
 impl std::convert::From<&Arc<Calculation>> for CalculationPB {
   fn from(calculation: &Arc<Calculation>) -> Self {
-    let calculation_type = calculation.calculation_type.into();
-
-    Self {
-      id: calculation.id.clone(),
-      field_id: calculation.field_id.clone(),
-      calculation_type,
-      value: calculation.value.clone(),
-    }
+    Self::from(calculation.as_ref())
   }
 }
 
@@ -76,6 +99,7 @@ pub enum CalculationType {
   Count = 5,         // All
   CountEmpty = 6,    // All
   CountNonEmpty = 7, // All
+  Custom = 8,        // Number
 }
 
 impl Display for CalculationType {
@@ -126,6 +150,7 @@ impl CalculationType {
       | CalculationType::Min
       | CalculationType::Average
       | CalculationType::Median
+      | CalculationType::Custom
       | CalculationType::Sum => {
         matches!(field_type, FieldType::Number)
       },

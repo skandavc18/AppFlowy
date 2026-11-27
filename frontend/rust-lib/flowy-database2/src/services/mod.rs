@@ -5,6 +5,7 @@ pub mod database_view;
 pub mod field;
 pub mod field_settings;
 pub mod filter;
+pub mod formula;
 pub mod group;
 pub mod setting;
 pub mod share;

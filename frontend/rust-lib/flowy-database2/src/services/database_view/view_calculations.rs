@@ -60,6 +60,10 @@ impl CalculationsDelegate for DatabaseViewCalculationsDelegateImpl {
     self.0.get_field(field_id).await
   }
 
+  async fn get_fields(&self, view_id: &str) -> Vec<Field> {
+    self.0.get_fields(view_id, None).await
+  }
+
   async fn get_calculation(&self, view_id: &str, field_id: &str) -> Option<Arc<Calculation>> {
     self
       .0

@@ -17,6 +17,10 @@ class MobileGridNumberCellSkin extends IEditableNumberCellSkin {
     return TextField(
       controller: textEditingController,
       focusNode: focusNode,
+      autocorrect: false,
+      enableSuggestions: false,
+      smartQuotesType: SmartQuotesType.disabled,
+      smartDashesType: SmartDashesType.disabled,
       style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 15),
       decoration: const InputDecoration(
         enabledBorder: InputBorder.none,

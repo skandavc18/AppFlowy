@@ -264,6 +264,14 @@ class WorkspaceSyncEngine extends ChangeNotifier {
 
   static final WorkspaceSyncEngine instance = WorkspaceSyncEngine();
 
+  static final StreamController<Set<String>> _syncedFilesController =
+      StreamController<Set<String>>.broadcast();
+
+  /// Emits relative synced file paths (such as `files/<name>`) whenever remote
+  /// files are written to local storage so open file viewers can reload live.
+  static Stream<Set<String>> get syncedFilesStream =>
+      _syncedFilesController.stream;
+
   /// Changes are folded into a checkpoint once there are this many in the
   /// folder.
   final int checkpointAfter;
@@ -346,6 +354,7 @@ class WorkspaceSyncEngine extends ChangeNotifier {
   bool _isLocalWorkspace = false;
 
   Timer? _timer;
+  Timer? _localChangeDebounce;
   bool _running = false;
   bool _again = false;
   bool _suspended = false;
@@ -700,6 +709,43 @@ class WorkspaceSyncEngine extends ChangeNotifier {
   void detach() {
     _timer?.cancel();
     _timer = null;
+    _localChangeDebounce?.cancel();
+    _localChangeDebounce = null;
+  }
+
+  /// Schedules a debounced sync shortly after a local workspace edit settles so
+  /// changes reach other devices in seconds instead of waiting a full interval.
+  void noteLocalChange({Duration delay = const Duration(seconds: 2)}) {
+    if (_suspended ||
+        _busyWithSetup ||
+        _inBackground ||
+        !isBoundHere ||
+        isAllPaused ||
+        needsSignIn ||
+        _phase == SyncPhase.locked ||
+        _restoredElsewhere != null) {
+      return;
+    }
+    _localChangeDebounce?.cancel();
+    _localChangeDebounce = Timer(delay, () {
+      _localChangeDebounce = null;
+      unawaited(syncNow());
+    });
+  }
+
+  /// Clears a stale re-sign-in state after an account reconnects and runs an
+  /// immediate sync round.
+  void retryAfterReconnect() {
+    if (_suspended || _busyWithSetup || !isBoundHere || isAllPaused) {
+      return;
+    }
+    _needsSignIn = false;
+    for (final entry in _destinationStatuses.entries.toList()) {
+      if (entry.value.needsSignIn) {
+        _destinationStatuses[entry.key] = const SyncDestinationStatus();
+      }
+    }
+    unawaited(syncNow());
   }
 
   /// Adjusts the background polling cadence when the desktop window hides to or
@@ -812,6 +858,8 @@ class WorkspaceSyncEngine extends ChangeNotifier {
   /// Runs a round now, or right after the one that is running, and returns
   /// once a round that started after this was asked for has finished.
   Future<void> syncNow() {
+    _localChangeDebounce?.cancel();
+    _localChangeDebounce = null;
     if (_suspended || _busyWithSetup) {
       return Future<void>.value();
     }
@@ -1432,6 +1480,7 @@ class WorkspaceSyncEngine extends ChangeNotifier {
       },
     );
     if (result.changedPaths.isNotEmpty) {
+      _syncedFilesController.add(result.changedPaths);
       await _onFilesApplied?.call(result.changedPaths);
     }
     return result;

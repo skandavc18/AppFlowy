@@ -6,6 +6,7 @@ import 'package:appflowy/plugins/database/application/cell/cell_controller_build
 import 'package:appflowy/plugins/database/application/database_controller.dart';
 import 'package:appflowy/plugins/database/widgets/cell/editable_cell_builder.dart';
 import 'package:appflowy/plugins/database/widgets/row/cells/cell_container.dart';
+import 'package:appflowy/workspace/presentation/widgets/dialogs.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -54,6 +55,7 @@ class EditableNumberCell extends EditableCellWidget {
 
 class _NumberCellState extends GridEditableTextCell<EditableNumberCell> {
   late final TextEditingController _textEditingController;
+  String _editingValue = '';
   late final cellBloc = NumberCellBloc(
     cellController: makeCellController(
       widget.databaseController,
@@ -80,9 +82,19 @@ class _NumberCellState extends GridEditableTextCell<EditableNumberCell> {
     return BlocProvider.value(
       value: cellBloc,
       child: BlocListener<NumberCellBloc, NumberCellState>(
+        listenWhen: (previous, current) =>
+            previous.content != current.content ||
+            previous.formula != current.formula ||
+            previous.error != current.error,
         listener: (context, state) {
           if (!focusNode.hasFocus) {
             _textEditingController.text = state.content;
+          }
+          if (state.error != null) {
+            showToastNotification(
+              message: state.error!,
+              type: ToastificationType.error,
+            );
           }
         },
         child: Builder(
@@ -110,15 +122,28 @@ class _NumberCellState extends GridEditableTextCell<EditableNumberCell> {
   }
 
   @override
-  String? onCopy() => cellBloc.state.content;
+  String? onCopy() => cellBloc.state.formula.isEmpty
+      ? cellBloc.state.content
+      : cellBloc.state.formula;
 
   @override
   Future<void> focusChanged() async {
-    if (mounted &&
-        !cellBloc.isClosed &&
-        cellBloc.state.content != _textEditingController.text.trim()) {
-      cellBloc
-          .add(NumberCellEvent.updateCell(_textEditingController.text.trim()));
+    if (mounted && !cellBloc.isClosed) {
+      if (focusNode.hasFocus) {
+        _editingValue = cellBloc.state.formula.isEmpty
+            ? cellBloc.state.content
+            : cellBloc.state.formula;
+        _textEditingController.value = TextEditingValue(
+          text: _editingValue,
+          selection: TextSelection.collapsed(offset: _editingValue.length),
+        );
+      } else {
+        final text = _textEditingController.text.trim();
+        if (text != _editingValue) {
+          cellBloc.add(NumberCellEvent.updateCell(text));
+        }
+        _textEditingController.text = cellBloc.state.content;
+      }
     }
     return super.focusChanged();
   }

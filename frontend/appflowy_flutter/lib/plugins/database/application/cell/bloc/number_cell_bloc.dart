@@ -1,7 +1,10 @@
 import 'dart:async';
 
 import 'package:appflowy/plugins/database/application/cell/cell_controller_builder.dart';
+import 'package:appflowy/plugins/database/application/cell/cell_data_loader.dart';
 import 'package:appflowy/plugins/database/application/field/field_info.dart';
+import 'package:appflowy_backend/log.dart';
+import 'package:appflowy_backend/protobuf/flowy-error/errors.pb.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:freezed_annotation/freezed_annotation.dart';
 
@@ -35,7 +38,13 @@ class NumberCellBloc extends Bloc<NumberCellEvent, NumberCellState> {
       (event, emit) async {
         await event.when(
           didReceiveCellUpdate: (cellData) {
-            emit(state.copyWith(content: cellData ?? ""));
+            emit(
+              state.copyWith(
+                content: cellData?.displayValue ?? '',
+                formula: cellData?.formula ?? '',
+                error: null,
+              ),
+            );
           },
           didUpdateField: (fieldInfo) {
             final wrap = fieldInfo.wrapCellContent;
@@ -44,9 +53,19 @@ class NumberCellBloc extends Bloc<NumberCellEvent, NumberCellState> {
             }
           },
           updateCell: (text) async {
-            if (state.content != text) {
-              emit(state.copyWith(content: text));
-              await cellController.saveCellData(text);
+            final editingValue =
+                state.formula.isEmpty ? state.content : state.formula;
+            if (editingValue != text) {
+              emit(state.copyWith(error: null));
+              FlowyError? failure;
+              await cellController.saveCellData(
+                text,
+                onFinish: (error) => failure = error,
+              );
+              if (failure != null) {
+                Log.error(failure);
+                emit(state.copyWith(error: failure!.msg));
+              }
             }
           },
         );
@@ -74,8 +93,9 @@ class NumberCellBloc extends Bloc<NumberCellEvent, NumberCellState> {
 
 @freezed
 class NumberCellEvent with _$NumberCellEvent {
-  const factory NumberCellEvent.didReceiveCellUpdate(String? cellContent) =
-      _DidReceiveCellUpdate;
+  const factory NumberCellEvent.didReceiveCellUpdate(
+    NumberCellData? cellContent,
+  ) = _DidReceiveCellUpdate;
   const factory NumberCellEvent.didUpdateField(FieldInfo fieldInfo) =
       _DidUpdateField;
   const factory NumberCellEvent.updateCell(String text) = _UpdateCell;
@@ -86,12 +106,16 @@ class NumberCellState with _$NumberCellState {
   const factory NumberCellState({
     required String content,
     required bool wrap,
+    @Default('') String formula,
+    String? error,
   }) = _NumberCellState;
 
-  factory NumberCellState.initial(TextCellController cellController) {
+  factory NumberCellState.initial(NumberCellController cellController) {
     final wrap = cellController.fieldInfo.wrapCellContent;
+    final cell = cellController.getCellData();
     return NumberCellState(
-      content: cellController.getCellData() ?? "",
+      content: cell?.displayValue ?? '',
+      formula: cell?.formula ?? '',
       wrap: wrap ?? true,
     );
   }

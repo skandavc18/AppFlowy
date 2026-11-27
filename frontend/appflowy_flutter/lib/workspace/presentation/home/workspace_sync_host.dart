@@ -16,6 +16,7 @@ import 'package:appflowy/user/application/user_settings_service.dart';
 import 'package:appflowy/generated/locale_keys.g.dart';
 import 'package:appflowy/workspace/application/app_password/app_password.dart';
 import 'package:appflowy/workspace/application/backup/backup.dart';
+import 'package:appflowy/workspace/application/providers/connections/provider_connection.dart';
 import 'package:appflowy/workspace/application/settings/appearance/appearance_cubit.dart';
 import 'package:appflowy/workspace/application/settings/application_data_storage.dart';
 import 'package:appflowy/workspace/application/settings/notifications/notification_settings_cubit.dart';
@@ -32,7 +33,12 @@ import 'package:appflowy/workspace/presentation/home/hotkeys.dart';
 import 'package:appflowy/workspace/presentation/settings/pages/backup/sync_dialogs.dart';
 import 'package:appflowy/workspace/presentation/widgets/dialogs.dart';
 import 'package:appflowy_backend/log.dart';
+import 'package:appflowy_backend/protobuf/flowy-database2/notification.pb.dart';
+import 'package:appflowy_backend/protobuf/flowy-document/notification.pb.dart';
+import 'package:appflowy_backend/protobuf/flowy-folder/notification.pb.dart';
+import 'package:appflowy_backend/protobuf/flowy-notification/subject.pb.dart';
 import 'package:appflowy_backend/protobuf/flowy-user/protobuf.dart';
+import 'package:appflowy_backend/rust_stream.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
@@ -87,7 +93,16 @@ class _BackgroundSyncBootstrapState extends State<BackgroundSyncBootstrap>
     );
     unawaited(_bootstrapAttach());
     unawaited(AndroidBackgroundSync.instance.attach());
+    ProviderConnections.instance.addListener(_onConnectionsChanged);
     _listenConnectivity();
+  }
+
+  void _onConnectionsChanged() {
+    if (_engine.isBoundHere &&
+        !_engine.isAllPaused &&
+        (_engine.needsSignIn || _engine.phase == SyncPhase.failed)) {
+      _engine.retryAfterReconnect();
+    }
   }
 
   void _listenConnectivity() {
@@ -176,6 +191,7 @@ class _BackgroundSyncBootstrapState extends State<BackgroundSyncBootstrap>
   void dispose() {
     _bootstrapDepth = (_bootstrapDepth - 1).clamp(0, 1000);
     WidgetsBinding.instance.removeObserver(this);
+    ProviderConnections.instance.removeListener(_onConnectionsChanged);
     unawaited(_connectivitySub?.cancel());
     if (_bootstrapDepth == 0) {
       _engine.detach();
@@ -208,6 +224,7 @@ class _WorkspaceSyncHostState extends State<WorkspaceSyncHost> {
   WorkspaceSyncEngine get _engine => WorkspaceSyncEngine.instance;
 
   String? _attachedTo;
+  StreamSubscription<SubscribeObject>? _mutationSub;
 
   @override
   void initState() {
@@ -247,7 +264,38 @@ class _WorkspaceSyncHostState extends State<WorkspaceSyncHost> {
       }
     };
     _engine.addListener(_onEngineChanged);
+    if (!FlowyRunner.currentMode.isTest) {
+      _mutationSub = RustStreamReceiver.listen(_onBackendNotification);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) => _attach());
+  }
+
+  void _onBackendNotification(SubscribeObject subject) {
+    // Ignore notifications emitted while sync itself is applying remote packs.
+    if (_engine.isBusy || !_engine.isBoundHere || _engine.isAllPaused) {
+      return;
+    }
+    switch (subject.source) {
+      case 'Workspace':
+        final ty = FolderNotification.valueOf(subject.ty);
+        if (ty != null &&
+            ty != FolderNotification.DidUpdateFolderSyncUpdate &&
+            ty != FolderNotification.DidUpdateFolderSnapshotState) {
+          _engine.noteLocalChange();
+        }
+      case 'Document':
+        final ty = DocumentNotification.valueOf(subject.ty);
+        if (ty == DocumentNotification.DidReceiveUpdate) {
+          _engine.noteLocalChange();
+        }
+      case 'Database':
+        final ty = DatabaseNotification.valueOf(subject.ty);
+        if (ty != null &&
+            ty != DatabaseNotification.DidUpdateDatabaseSyncUpdate &&
+            ty != DatabaseNotification.DidUpdateDatabaseSnapshotState) {
+          _engine.noteLocalChange();
+        }
+    }
   }
 
   // Asked once per run each: the folder's password when the folder locks,
@@ -412,6 +460,7 @@ class _WorkspaceSyncHostState extends State<WorkspaceSyncHost> {
   @override
   void dispose() {
     _engine.removeListener(_onEngineChanged);
+    unawaited(_mutationSub?.cancel());
     if (_bootstrapDepth == 0) {
       _engine.detach();
       ServerSettingsSync.instance.detach();

@@ -33,6 +33,7 @@ async fn calculations_test() {
       field_id: field_id.to_owned(),
       calculation_id: Some(calculation_id.clone()),
       calculation_type: CalculationType::Sum,
+      ..Default::default()
     })
     .await;
 
@@ -45,6 +46,7 @@ async fn calculations_test() {
       field_id: field_id.to_owned(),
       calculation_id: Some(calculation_id.clone()),
       calculation_type: CalculationType::Min,
+      ..Default::default()
     })
     .await;
 
@@ -57,6 +59,7 @@ async fn calculations_test() {
       field_id: field_id.to_owned(),
       calculation_id: Some(calculation_id.clone()),
       calculation_type: CalculationType::Average,
+      ..Default::default()
     })
     .await;
 
@@ -69,6 +72,7 @@ async fn calculations_test() {
       field_id: field_id.to_owned(),
       calculation_id: Some(calculation_id.clone()),
       calculation_type: CalculationType::Max,
+      ..Default::default()
     })
     .await;
 
@@ -81,6 +85,7 @@ async fn calculations_test() {
       field_id: field_id.to_owned(),
       calculation_id: Some(calculation_id.clone()),
       calculation_type: CalculationType::Median,
+      ..Default::default()
     })
     .await;
 
@@ -107,6 +112,7 @@ async fn calculations_empty_test() {
       field_id: field_id.clone(),
       calculation_id: Some(calculation_id.clone()),
       calculation_type: CalculationType::CountEmpty,
+      ..Default::default()
     })
     .await;
   test.assert_calculation_value("1").await;
@@ -146,6 +152,7 @@ async fn calculations_non_empty_test() {
       field_id: field_id.clone(),
       calculation_id: Some(calculation_id.clone()),
       calculation_type: CalculationType::CountNonEmpty,
+      ..Default::default()
     })
     .await;
   test.assert_calculation_value("6").await;
@@ -185,6 +192,7 @@ async fn calculations_count_test() {
       field_id: field_id.clone(),
       calculation_id: Some(calculation_id.clone()),
       calculation_type: CalculationType::Count,
+      ..Default::default()
     })
     .await;
   test.assert_calculation_value("7").await;

@@ -22,6 +22,7 @@ use crate::services::field::{
   CellDataProtobufEncoder, TypeOption, TypeOptionCellData, TypeOptionCellDataCompare,
   TypeOptionCellDataFilter, TypeOptionTransform,
 };
+use crate::services::formula::{Formula, FormulaMode, NUMBER_FORMULA, NUMBER_FORMULA_ERROR};
 use crate::services::sort::SortCondition;
 
 impl TypeOption for NumberTypeOption {
@@ -120,9 +121,22 @@ impl CellDataChangeset for NumberTypeOption {
   fn apply_changeset(
     &self,
     changeset: <Self as TypeOption>::CellChangeset,
-    _cell: Option<Cell>,
+    cell: Option<Cell>,
   ) -> FlowyResult<(Cell, <Self as TypeOption>::CellData)> {
-    let num_str = changeset.trim().to_string();
+    let mut num_str = changeset.trim().to_string();
+    if num_str.starts_with('=') {
+      let formula = Formula::new(&num_str, FormulaMode::Row)?;
+      if formula.has_columns(FormulaMode::Row)? {
+        let mut cell = Cell::from(NumberCellData::default());
+        cell.insert(NUMBER_FORMULA.into(), formula.into());
+        cell.insert(NUMBER_FORMULA_ERROR.into(), "".into());
+        return Ok((cell, NumberCellData::default()));
+      }
+      num_str = formula
+        .evaluate(FormulaMode::Row, |_, _| unreachable!())?
+        .normalize()
+        .to_string();
+    }
     let number_cell_data = NumberCellData(num_str);
     let formatter = self.format_cell_data(&number_cell_data)?;
 
@@ -132,16 +146,24 @@ impl CellDataChangeset for NumberTypeOption {
       formatter.to_string(),
       formatter.to_unformatted_string()
     );
-    match self.format {
-      NumberFormat::Num => Ok((
+    let clear_formula = cell
+      .as_ref()
+      .is_some_and(|cell| cell.contains_key(NUMBER_FORMULA));
+    let (mut cell, data): (Cell, NumberCellData) = match self.format {
+      NumberFormat::Num => (
         NumberCellData(formatter.to_string()).into(),
         NumberCellData::from(formatter.to_string()),
-      )),
-      _ => Ok((
+      ),
+      _ => (
         NumberCellData::from(formatter.to_unformatted_string()).into(),
         NumberCellData::from(formatter.to_string()),
-      )),
+      ),
+    };
+    if clear_formula {
+      cell.insert(NUMBER_FORMULA.into(), collab::preclude::Any::Null);
+      cell.insert(NUMBER_FORMULA_ERROR.into(), "".into());
     }
+    Ok((cell, data))
   }
 }
 

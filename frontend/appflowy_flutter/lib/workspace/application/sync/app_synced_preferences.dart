@@ -519,6 +519,7 @@ class AppSyncedPreferences implements SyncedPreferencesSource {
   }
 
   Future<void> _applyCredentials(Map<String, String?> changes) async {
+    Map<String, ProviderCredentials?>? existingConnections;
     for (final entry in changes.entries) {
       final key = entry.key;
       if (!isCredentialKey(key) || !handles(key)) {
@@ -546,7 +547,29 @@ class AppSyncedPreferences implements SyncedPreferencesSource {
           Log.warn('A synced account could not be read and was left alone.');
           continue;
         }
-        await _credentials.putConnection(connection, credentials);
+        existingConnections ??= {
+          for (final (conn, creds) in await _credentials.connections())
+            conn.id: creds,
+        };
+        final local = existingConnections[id];
+        final keepLocal = local != null &&
+            local.canRefresh &&
+            !local.isExpired &&
+            (!credentials.canRefresh ||
+                credentials.isExpired ||
+                (local.expiresAt != null &&
+                    credentials.expiresAt != null &&
+                    local.expiresAt!.isAfter(credentials.expiresAt!)));
+        if (keepLocal) {
+          await _credentials.putConnection(
+            connection.copyWith(expiresAt: local.expiresAt),
+            local,
+          );
+          existingConnections[id] = local;
+        } else {
+          await _credentials.putConnection(connection, credentials);
+          existingConnections[id] = credentials;
+        }
       } else if (key.startsWith(secretSyncPrefix)) {
         await _credentials.writeSecret(
           key.substring(secretSyncPrefix.length),

@@ -190,6 +190,7 @@ Future<bool> signInAgainForDestination(
     requestWriteAccess: true,
     reconnectId:
         destination.connectionId.isEmpty ? null : destination.connectionId,
+    autoLaunchBrowser: true,
   );
   return connection != null;
 }

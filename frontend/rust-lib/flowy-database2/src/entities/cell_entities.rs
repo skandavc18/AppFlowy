@@ -96,6 +96,12 @@ pub struct CellPB {
   /// the field_type will be None if the field with field_id is not found
   #[pb(index = 4, one_of)]
   pub field_type: Option<FieldType>,
+
+  #[pb(index = 5)]
+  pub formula: String,
+
+  #[pb(index = 6)]
+  pub formula_error: String,
 }
 
 impl CellPB {
@@ -105,6 +111,8 @@ impl CellPB {
       row_id,
       data,
       field_type: Some(field_type),
+      formula: String::new(),
+      formula_error: String::new(),
     }
   }
 
@@ -114,6 +122,8 @@ impl CellPB {
       row_id,
       data: vec![],
       field_type: None,
+      formula: String::new(),
+      formula_error: String::new(),
     }
   }
 }

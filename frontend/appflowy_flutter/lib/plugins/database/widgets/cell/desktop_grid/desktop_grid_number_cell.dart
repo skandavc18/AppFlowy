@@ -30,6 +30,10 @@ class DesktopGridNumberCellSkin extends IEditableNumberCellSkin {
           builder: (context, align) => TextField(
             controller: textEditingController,
             focusNode: focusNode,
+            autocorrect: false,
+            enableSuggestions: false,
+            smartQuotesType: SmartQuotesType.disabled,
+            smartDashesType: SmartDashesType.disabled,
             onEditingComplete: () => focusNode.unfocus(),
             onSubmitted: (_) => focusNode.unfocus(),
             maxLines: context.watch<NumberCellBloc>().state.wrap ? null : 1,

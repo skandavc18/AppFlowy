@@ -28,6 +28,7 @@ impl FolderManager {
       initial_data
     );
     let _ = self.folder_ready_notifier.send_replace(false);
+    self.folder_notifier.store(None);
 
     if let Some(old_folder) = self.mutex_folder.swap(None) {
       let old_folder = old_folder.read().await;
@@ -47,6 +48,7 @@ impl FolderManager {
       view_change_tx: view_tx,
       section_change_tx,
     };
+    let saved_notifier = folder_notifier.clone();
 
     let folder = match initial_data {
       FolderInitDataSource::LocalDisk {
@@ -114,6 +116,7 @@ impl FolderManager {
       folder.subscribe_sync_state()
     };
 
+    self.folder_notifier.store(Some(Arc::new(saved_notifier)));
     self.mutex_folder.store(Some(folder.clone()));
     let _ = self.folder_ready_notifier.send_replace(true);
 

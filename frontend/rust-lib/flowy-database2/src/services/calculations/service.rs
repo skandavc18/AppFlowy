@@ -5,6 +5,7 @@ use collab_database::rows::Cell;
 
 use crate::entities::CalculationType;
 use crate::services::field::TypeOptionCellExt;
+use crate::services::formula::cell_formula_error;
 use rayon::prelude::*;
 
 pub struct CalculationsService;
@@ -15,6 +16,23 @@ impl CalculationsService {
 
   pub fn calculate(&self, field: &Field, calculation_type: i64, cells: Vec<Arc<Cell>>) -> String {
     let ty: CalculationType = calculation_type.into();
+    if matches!(
+      ty,
+      CalculationType::Sum
+        | CalculationType::Average
+        | CalculationType::Min
+        | CalculationType::Max
+        | CalculationType::Median
+    ) {
+      if let Some(error) = cells
+        .iter()
+        .map(|cell| cell_formula_error(cell))
+        .find(|error| !error.is_empty())
+      {
+        tracing::warn!(%error, "A number formula prevented an aggregate calculation");
+        return error.to_owned();
+      }
+    }
 
     match ty {
       CalculationType::Average => self.calculate_average(field, cells),
@@ -25,6 +43,10 @@ impl CalculationsService {
       CalculationType::Count => self.calculate_count(cells),
       CalculationType::CountEmpty => self.calculate_count_empty(field, cells),
       CalculationType::CountNonEmpty => self.calculate_count_non_empty(field, cells),
+      CalculationType::Custom => {
+        tracing::error!("Custom calculations require the calculations controller's column context");
+        "#VALUE! Custom calculation column context is missing".into()
+      },
     }
   }
 

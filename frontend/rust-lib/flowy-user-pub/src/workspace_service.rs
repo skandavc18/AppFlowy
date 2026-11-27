@@ -17,4 +17,7 @@ pub trait UserWorkspaceService: Send + Sync {
     &self,
     ids_by_database_id: HashMap<String, Vec<String>>,
   ) -> FlowyResult<()>;
+  async fn did_import_workspace_changes(&self, _workspace_id: &str) -> FlowyResult<()> {
+    Ok(())
+  }
 }

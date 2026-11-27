@@ -85,4 +85,13 @@ impl UserWorkspaceService for UserWorkspaceServiceImpl {
       .await?;
     Ok(())
   }
+
+  async fn did_import_workspace_changes(&self, workspace_id: &str) -> FlowyResult<()> {
+    if let Some(folder_manager) = self.folder_manager.upgrade() {
+      folder_manager
+        .refresh_after_workspace_sync_import(workspace_id)
+        .await?;
+    }
+    Ok(())
+  }
 }

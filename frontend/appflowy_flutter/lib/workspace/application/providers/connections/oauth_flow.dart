@@ -210,9 +210,13 @@ class OAuthFlow {
     });
 
     if (response.statusCode == 400 || response.statusCode == 401) {
-      throw ProviderFailure.authExpired(
-        readOAuthError(response.body)?.code ?? oauthGrantRevoked,
+      final parsed = readOAuthError(response.body);
+      Log.warn(
+        'OAuth token refresh refused (${response.statusCode}): '
+        '${parsed?.code ?? oauthGrantRevoked}'
+        '${parsed != null && parsed.description.isNotEmpty ? ' (${parsed.description})' : ''}',
       );
+      throw ProviderFailure.authExpired(parsed?.code ?? oauthGrantRevoked);
     }
     if (response.statusCode >= 400) {
       throw ProviderFailure.fromStatusCode(

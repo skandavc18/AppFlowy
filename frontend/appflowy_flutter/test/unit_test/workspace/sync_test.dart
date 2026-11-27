@@ -1696,6 +1696,36 @@ void main() {
           .toList();
       expect(remainingSyncFiles, isEmpty);
     });
+
+    test(
+        'noteLocalChange pushes edits promptly and syncedFilesStream emits arrived file paths',
+        () async {
+      final a = _Computer(root, 'a', uid: 1, workspaceId: 'workspace-a');
+      final b = _Computer(root, 'b', uid: 2, workspaceId: 'workspace-b');
+      await a.attach();
+      await b.attach();
+      await a.engine.startNew(destination());
+      await b.joinSealed(destination());
+      await b.engine.syncNow();
+
+      final arrivedPaths = <Set<String>>[];
+      final sub = WorkspaceSyncEngine.syncedFilesStream.listen(arrivedPaths.add);
+      addTearDown(sub.cancel);
+
+      a.bridge.add('quick-notes', 'edited on linux');
+      File(p.join(a.data.path, 'files', 'sheet.xlsx'))
+        ..createSync(recursive: true)
+        ..writeAsBytesSync([1, 2, 3, 4]);
+      a.engine.noteLocalChange(delay: const Duration(milliseconds: 20));
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+
+      await b.engine.syncNow();
+      expect(b.bridge.objects['quick-notes'], {'edited on linux'});
+      expect(arrivedPaths.any((s) => s.contains('files/sheet.xlsx')), isTrue);
+
+      a.engine.detach();
+      b.engine.detach();
+    });
   });
 
   group('a folder on a self-hosted AppFlowy Cloud', () {

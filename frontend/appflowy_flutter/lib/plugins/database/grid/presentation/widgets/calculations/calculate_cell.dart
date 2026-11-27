@@ -1,10 +1,14 @@
+import 'dart:convert';
+
 import 'package:appflowy/plugins/database/application/calculations/calculation_type_ext.dart';
+import 'package:appflowy/plugins/database/application/calculations/calculations_service.dart';
 import 'package:appflowy/plugins/database/application/field/field_info.dart';
 import 'package:appflowy/plugins/database/application/field/type_option/number_format_bloc.dart';
 import 'package:appflowy/plugins/database/grid/application/calculations/calculations_bloc.dart';
 import 'package:appflowy/plugins/database/grid/application/calculations/field_type_calc_ext.dart';
 import 'package:appflowy/plugins/database/grid/presentation/widgets/calculations/calculation_selector.dart';
 import 'package:appflowy/plugins/database/grid/presentation/widgets/calculations/calculation_type_item.dart';
+import 'package:appflowy/plugins/database/grid/presentation/widgets/calculations/custom_calculation_dialog.dart';
 import 'package:appflowy/plugins/database/grid/presentation/widgets/calculations/remove_calculation_button.dart';
 import 'package:appflowy/shared/patterns/common_patterns.dart';
 import 'package:appflowy_backend/protobuf/flowy-database2/calculation_entities.pb.dart';
@@ -101,7 +105,30 @@ class _CalculateCellState extends State<CalculateCell> {
                       (type) => CalculationTypeItem(
                         type: type,
                         onTap: () {
-                          if (type != widget.calculation?.calculationType) {
+                          if (type == CalculationType.Custom) {
+                            final viewId =
+                                context.read<CalculationsBloc>().viewId;
+                            showDialog<void>(
+                              context: context,
+                              barrierDismissible: false,
+                              builder: (_) => CustomCalculationDialog(
+                                initialFormula: widget
+                                            .calculation?.formula.isNotEmpty ==
+                                        true
+                                    ? widget.calculation!.formula
+                                    : '=sum(column(${jsonEncode(widget.fieldInfo.name)}))',
+                                onSave: (formula) =>
+                                    CalculationsBackendService(viewId: viewId)
+                                        .updateCalculation(
+                                  widget.fieldInfo.id,
+                                  CalculationType.Custom,
+                                  calculationId: widget.calculation?.id,
+                                  formula: formula,
+                                ),
+                              ),
+                            );
+                          } else if (type !=
+                              widget.calculation?.calculationType) {
                             context.read<CalculationsBloc>().add(
                                   CalculationsEvent.updateCalculationType(
                                     widget.fieldInfo.id,
@@ -125,13 +152,23 @@ class _CalculateCellState extends State<CalculateCell> {
   }
 
   Widget _showCalculateValue(BuildContext context, String? prefix) {
+    final hasError = widget.calculation!.value.startsWith('#');
+    final isCustom =
+        widget.calculation!.calculationType == CalculationType.Custom;
+    if (hasError) prefix = null;
     prefix = prefix != null ? '$prefix ' : '';
     final calculateValue =
         '$prefix${_withoutTrailingZeros(widget.calculation!.value)}';
 
     return FlowyTooltip(
-      message: !isScrollable ? "" : null,
-      richMessage: !isScrollable
+      message: hasError
+          ? widget.calculation!.value
+          : isCustom
+              ? widget.calculation!.formula
+              : !isScrollable
+                  ? ""
+                  : null,
+      richMessage: !isScrollable || hasError || isCustom
           ? null
           : TextSpan(
               children: [

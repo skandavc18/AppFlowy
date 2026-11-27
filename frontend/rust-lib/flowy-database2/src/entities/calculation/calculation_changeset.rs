@@ -20,6 +20,9 @@ pub struct UpdateCalculationChangesetPB {
 
   #[pb(index = 4)]
   pub calculation_type: CalculationType,
+
+  #[pb(index = 5)]
+  pub formula: String,
 }
 
 #[derive(Default, ProtoBuf, Validate)]

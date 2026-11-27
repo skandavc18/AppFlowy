@@ -36,6 +36,7 @@ async fn average_calculation(
     calculation_id: None,
     field_id: delay_field.field_id.clone(),
     calculation_type: CalculationType::Average,
+    ..Default::default()
   };
 
   test.update_calculation(calculation_changeset).await;

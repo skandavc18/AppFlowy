@@ -29,6 +29,7 @@ extension AvailableCalculations on FieldType {
           CalculationType.Min,
           CalculationType.Max,
           CalculationType.Median,
+          CalculationType.Custom,
         ]);
         break;
       default:

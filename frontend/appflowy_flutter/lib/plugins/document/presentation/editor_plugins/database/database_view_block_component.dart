@@ -23,6 +23,7 @@ class DatabaseBlockKeys {
   static const String enableCompactMode = 'enable_compact_mode';
   static const String width = 'width';
   static const String height = 'height';
+  static const String wasCut = 'was_cut';
 }
 
 const overflowTypes = {

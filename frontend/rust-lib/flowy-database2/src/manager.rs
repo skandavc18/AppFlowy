@@ -8,8 +8,8 @@ use collab::preclude::Collab;
 use collab_database::database::{Database, DatabaseData};
 use collab_database::entity::{CreateDatabaseParams, CreateViewParams, EncodedDatabase};
 use collab_database::error::DatabaseError;
-use collab_database::fields::translate_type_option::TranslateTypeOption;
 use collab_database::fields::Field;
+use collab_database::fields::translate_type_option::TranslateTypeOption;
 use collab_database::rows::{Cell, RowId};
 use collab_database::template::csv::CSVTemplate;
 use collab_database::views::DatabaseLayout;
@@ -39,12 +39,11 @@ use lib_infra::priority_task::TaskDispatcher;
 
 use crate::entities::{DatabaseLayoutPB, DatabaseSnapshotPB, FieldType, RowMetaPB};
 use crate::services::cell::stringify_cell;
-use crate::services::field::{
-  LocationTypeOption, RollupTypeOption, StringCellData, apply_rollup, cell_value,
-  is_rollup_target,
-};
 use crate::services::database::DatabaseEditor;
 use crate::services::database_view::DatabaseLayoutDepsResolver;
+use crate::services::field::{
+  LocationTypeOption, RollupTypeOption, StringCellData, apply_rollup, cell_value, is_rollup_target,
+};
 use crate::services::field_settings::default_field_settings_by_layout_map;
 use crate::services::share::csv::{CSVFormat, CSVImporter, ImportResult, RelationNames};
 use tokio::sync::RwLock as TokioRwLock;
@@ -448,11 +447,42 @@ impl DatabaseManager {
   ) -> FlowyResult<EncodedCollab> {
     let lock = self.workspace_database()?;
     let mut wdb = lock.write().await;
-    let database = wdb
-      .duplicate_database(database_view_id, new_database_view_id)
-      .await?;
+    let data = wdb.get_database_data(database_view_id).await?;
+    let source = wdb
+      .get_database_with_view_id(database_view_id)
+      .await
+      .ok_or_else(FlowyError::record_not_found)?;
+    let source_view_ids = data
+      .views
+      .iter()
+      .map(|view| view.id.clone())
+      .collect::<Vec<_>>();
+    let params =
+      CreateDatabaseParams::from_database_data(data, database_view_id, new_database_view_id);
+    let calculations = {
+      let source = source.read().await;
+      source_view_ids
+        .iter()
+        .zip(&params.views)
+        .map(|(source_id, view)| {
+          (
+            view.view_id.clone(),
+            source.get_all_calculations::<collab_database::views::CalculationMap>(source_id),
+          )
+        })
+        .collect::<Vec<_>>()
+    };
+    let database = wdb.create_database(params).await?;
     drop(wdb);
 
+    {
+      let mut database = database.write().await;
+      for (view_id, calculations) in calculations {
+        for calculation in calculations {
+          database.update_calculation(&view_id, calculation);
+        }
+      }
+    }
     let encoded_collab = database
       .read()
       .await
@@ -596,9 +626,7 @@ impl DatabaseManager {
 
     let rollups: Vec<(Field, RollupTypeOption)> = fields
       .iter()
-      .filter_map(|field| {
-        RollupTypeOption::from_field(field).map(|option| (field.clone(), option))
-      })
+      .filter_map(|field| RollupTypeOption::from_field(field).map(|option| (field.clone(), option)))
       .collect();
     if rollups.is_empty() {
       return Ok(0);
@@ -614,9 +642,7 @@ impl DatabaseManager {
       else {
         continue;
       };
-      let Ok(related_database_id) = database
-        .get_related_database_id(&relation_field.id)
-        .await
+      let Ok(related_database_id) = database.get_related_database_id(&relation_field.id).await
       else {
         continue;
       };

@@ -40,13 +40,13 @@ pub(crate) async fn observe_sync_state(database_id: &str, database: &Arc<RwLock<
 
 pub(crate) async fn observe_rows_change(
   database_id: &str,
-  database: &Arc<RwLock<Database>>,
+  database_editor: &Arc<DatabaseEditor>,
   notification_sender: &Arc<DebounceNotificationSender>,
 ) {
   let notification_sender = notification_sender.clone();
   let database_id = database_id.to_string();
-  let weak_database = Arc::downgrade(database);
-  let sub = database.read().await.subscribe_row_change();
+  let weak_editor = Arc::downgrade(database_editor);
+  let sub = database_editor.database.read().await.subscribe_row_change();
   if let Some(mut row_change) = sub {
     tokio::spawn(async move {
       while let Ok(row_change) = row_change.recv().await {
@@ -54,19 +54,25 @@ pub(crate) async fn observe_rows_change(
           "[Database Observe]: {} row change:{:?}",
           database_id, row_change
         );
-        if let Some(database) = weak_database.upgrade() {
+        if let Some(editor) = weak_editor.upgrade() {
           match row_change {
             RowChange::DidUpdateCell {
               field_id,
               row_id,
               value: _,
             } => {
+              if let Err(error) = editor.recalculate_number_formulas(&row_id).await {
+                error!("Failed to update number formulas: {:?}", error);
+              }
               let cell_id = format!("{}:{}", row_id, field_id);
               notify_cell(&notification_sender, &cell_id);
 
-              let views = database.read().await.get_all_database_views_meta();
+              let views = editor.database.read().await.get_all_database_views_meta();
               for view in views {
                 notify_row(&notification_sender, &view.id, &field_id, &row_id);
+              }
+              for view in editor.database_views.editors().await {
+                view.v_update_calculate(&field_id).await;
               }
             },
             _ => {
@@ -84,26 +90,35 @@ pub(crate) async fn observe_rows_change(
     });
   }
 }
-#[allow(dead_code)]
-pub(crate) async fn observe_field_change(database_id: &str, database: &Arc<RwLock<Database>>) {
+pub(crate) async fn observe_field_change(database_id: &str, editor: &Arc<DatabaseEditor>) {
   let database_id = database_id.to_string();
-  let weak_database = Arc::downgrade(database);
-  let sub = database.read().await.subscribe_field_change();
+  let weak_editor = Arc::downgrade(editor);
+  let sub = editor.database.read().await.subscribe_field_change();
   if let Some(mut field_change) = sub {
     tokio::spawn(async move {
       while let Ok(field_change) = field_change.recv().await {
-        if weak_database.upgrade().is_none() {
+        let Some(editor) = weak_editor.upgrade() else {
           break;
-        }
+        };
 
         trace!(
           "[Database Observe]: {} field change:{:?}",
           database_id, field_change
         );
-        match field_change {
-          FieldChange::DidUpdateField { .. } => {},
-          FieldChange::DidCreateField { .. } => {},
-          FieldChange::DidDeleteField { .. } => {},
+        let field_id = match field_change {
+          FieldChange::DidUpdateField { field } | FieldChange::DidCreateField { field } => field.id,
+          FieldChange::DidDeleteField { field_id } => field_id,
+        };
+        for row_id in editor.get_row_ids().await {
+          if let Err(error) = editor.recalculate_number_formulas(&row_id).await {
+            error!(
+              "Failed to update number formulas after a column change: {:?}",
+              error
+            );
+          }
+        }
+        for view in editor.database_views.editors().await {
+          view.v_update_calculate(&field_id).await;
         }
       }
     });

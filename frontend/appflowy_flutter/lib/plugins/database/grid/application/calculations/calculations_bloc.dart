@@ -59,6 +59,7 @@ class CalculationsBloc extends Bloc<CalculationsEvent, CalculationsState> {
                   .toList(),
             ),
           );
+          await _getAllCalculations();
         },
         didReceiveCalculationsUpdate: (calculationsMap) async {
           emit(

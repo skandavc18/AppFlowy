@@ -30,6 +30,7 @@ import 'package:appflowy/shared/viewer_card.dart';
 import 'package:appflowy/shared/workspace_chrome.dart';
 import 'package:appflowy/shared/workspace_icons.dart';
 import 'package:appflowy/workspace/application/collections/email/email_message.dart';
+import 'package:appflowy/workspace/application/sync/sync_engine.dart';
 import 'package:appflowy/workspace/application/user/user_workspace_bloc.dart';
 import 'package:appflowy/workspace/application/view/view_cover.dart';
 import 'package:appflowy/workspace/application/view/view_cover_codec.dart';
@@ -131,6 +132,7 @@ class _WorkspaceFileViewState extends State<WorkspaceFileView> {
   late ViewPB _view;
   late String _rendererName;
   ViewListener? _listener;
+  StreamSubscription<Set<String>>? _syncedFilesSub;
   int _listenerGeneration = 0;
   bool _available = true;
   Object _binding = Object();
@@ -195,6 +197,16 @@ class _WorkspaceFileViewState extends State<WorkspaceFileView> {
     );
     _resolveFile();
     _listen();
+    _syncedFilesSub = WorkspaceSyncEngine.syncedFilesStream.listen((paths) {
+      final source = _source;
+      if (!mounted || !_available || source == null || source.isEmpty) {
+        return;
+      }
+      final relative = 'files/${p.basename(source)}';
+      if (paths.contains(relative)) {
+        setState(_resolveFile);
+      }
+    });
   }
 
   @override
@@ -306,6 +318,7 @@ class _WorkspaceFileViewState extends State<WorkspaceFileView> {
     _fileFocus.dispose();
     _focused.dispose();
     unawaited(_listener?.stop());
+    unawaited(_syncedFilesSub?.cancel());
     _chrome.dispose();
     super.dispose();
   }

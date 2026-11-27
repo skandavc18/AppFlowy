@@ -511,6 +511,90 @@ void main() {
       await source.apply({shortcutsSyncKey(): null});
       expect(shortcuts.existsSync(), isFalse);
     });
+
+    test(
+        'fresher valid local OAuth credentials are preserved when older synced tokens arrive',
+        () async {
+      SharedPreferences.setMockInitialValues({});
+      final dir = await Directory.systemTemp.createTemp('sync_cred_keep');
+      addTearDown(() => dir.delete(recursive: true));
+
+      final holders = _FakeCredentials()..canKeep = true;
+      final now = DateTime.now();
+      final connection = ProviderConnection(
+        id: 'google|123',
+        service: ProviderService.googleDrive,
+        accountLabel: 'me@example.com',
+        accountId: '123',
+        expiresAt: now.add(const Duration(minutes: 50)),
+      );
+      final freshLocal = ProviderCredentials(
+        accessToken: 'fresh-access',
+        refreshToken: 'fresh-refresh',
+        expiresAt: now.add(const Duration(minutes: 50)),
+      );
+      holders.connected.add((connection, freshLocal));
+
+      final source = AppSyncedPreferences(
+        dataPath: () async => dir.path,
+        workspaceId: () => 'workspace-1',
+        settingsService: _FakeSettingsService(),
+        credentials: holders,
+      );
+
+      final stalePayload = jsonEncode({
+        's': jsonEncode({
+          'connection': connection
+              .copyWith(expiresAt: now.subtract(const Duration(hours: 2)))
+              .toJson(),
+          'credentials': jsonDecode(
+            ProviderCredentials(
+              accessToken: 'stale-access',
+              refreshToken: 'revoked-refresh',
+              expiresAt: now.subtract(const Duration(hours: 2)),
+            ).encode(),
+          ),
+        }),
+      });
+
+      await source.apply({'${connectionSyncPrefix}google|123': stalePayload});
+      expect(holders.put.single.$2.refreshToken, 'fresh-refresh');
+      expect(holders.put.single.$2.accessToken, 'fresh-access');
+
+      // When local credentials have expired, a fresher synced grant is adopted.
+      holders.put.clear();
+      holders.connected
+        ..clear()
+        ..add(
+          (
+            connection.copyWith(
+              expiresAt: now.subtract(const Duration(minutes: 10)),
+            ),
+            ProviderCredentials(
+              accessToken: 'expired-access',
+              refreshToken: 'expired-refresh',
+              expiresAt: now.subtract(const Duration(minutes: 10)),
+            ),
+          ),
+        );
+      final renewedPayload = jsonEncode({
+        's': jsonEncode({
+          'connection': connection
+              .copyWith(expiresAt: now.add(const Duration(minutes: 55)))
+              .toJson(),
+          'credentials': jsonDecode(
+            ProviderCredentials(
+              accessToken: 'renewed-access',
+              refreshToken: 'renewed-refresh',
+              expiresAt: now.add(const Duration(minutes: 55)),
+            ).encode(),
+          ),
+        }),
+      });
+      await source.apply({'${connectionSyncPrefix}google|123': renewedPayload});
+      expect(holders.put.single.$2.refreshToken, 'renewed-refresh');
+      expect(holders.put.single.$2.accessToken, 'renewed-access');
+    });
   });
 }
 

@@ -1,10 +1,10 @@
 use async_trait::async_trait;
+use std::collections::HashMap;
 use std::str::FromStr;
 use std::sync::Arc;
 
 use collab_database::fields::Field;
 use collab_database::rows::{Cell, Row};
-use dashmap::DashMap;
 use flowy_error::FlowyResult;
 use lib_infra::priority_task::{QualityOfService, Task, TaskContent, TaskDispatcher};
 use serde::{Deserialize, Serialize};
@@ -16,6 +16,7 @@ use crate::entities::{
 };
 use crate::services::calculations::CalculationsByFieldIdCache;
 use crate::services::database_view::{DatabaseViewChanged, DatabaseViewChangedNotifier};
+use crate::services::formula::{Formula, FormulaError, FormulaMode, FormulaResult, numeric_cell};
 use crate::utils::cache::AnyTypeCache;
 
 use super::{Calculation, CalculationChangeset, CalculationsService};
@@ -24,6 +25,7 @@ use super::{Calculation, CalculationChangeset, CalculationsService};
 pub trait CalculationsDelegate: Send + Sync + 'static {
   async fn get_cells_for_field(&self, view_id: &str, field_id: &str) -> Vec<Arc<Cell>>;
   async fn get_field(&self, field_id: &str) -> Option<Field>;
+  async fn get_fields(&self, view_id: &str) -> Vec<Field>;
   async fn get_calculation(&self, view_id: &str, field_id: &str) -> Option<Arc<Calculation>>;
   async fn get_all_calculations(&self, view_id: &str) -> Vec<Arc<Calculation>>;
   async fn update_calculation(&self, view_id: &str, calculation: Calculation);
@@ -151,6 +153,7 @@ impl CalculationsController {
           notification,
         ));
     }
+    self.handle_cell_changed(field_id).await;
   }
 
   pub async fn did_receive_field_type_changed(&self, field_id: String, new_field_type: FieldType) {
@@ -187,6 +190,7 @@ impl CalculationsController {
             notification,
           ));
       }
+      self.handle_cell_changed(field_id).await;
     }
   }
 
@@ -199,14 +203,15 @@ impl CalculationsController {
       .await
   }
 
-  async fn handle_cell_changed(&self, field_id: String) {
-    let calculation = self
-      .delegate
-      .get_calculation(&self.view_id, &field_id)
-      .await;
-
-    if let Some(calculation) = calculation {
-      if let Some(field) = self.delegate.get_field(&field_id).await {
+  pub(crate) async fn handle_cell_changed(&self, field_id: String) {
+    let calculations = self.delegate.get_all_calculations(&self.view_id).await;
+    for calculation in calculations {
+      if calculation.field_id != field_id
+        && calculation.calculation_type != CalculationType::Custom.value()
+      {
+        continue;
+      }
+      if let Some(field) = self.delegate.get_field(&calculation.field_id).await {
         let cells = self
           .delegate
           .get_cells_for_field(&self.view_id, &calculation.field_id)
@@ -225,7 +230,7 @@ impl CalculationsController {
           // Send notification
           let notification = CalculationChangesetNotificationPB::from_update(
             &self.view_id,
-            vec![CalculationPB::from(&update)],
+            vec![self.calculation_pb(&update).await],
           );
 
           if let Err(err) = self
@@ -251,43 +256,21 @@ impl CalculationsController {
   }
 
   async fn handle_row_changed(&self, row: &Row) {
-    let cells = &row.cells;
     let mut updates = vec![];
-    let mut cells_by_field = DashMap::<String, Vec<Arc<Cell>>>::new();
-
-    // In case there are calculations where empty cells are counted
-    // as a contribution to the value.
-    if cells.is_empty() {
-      let calculations = self.delegate.get_all_calculations(&self.view_id).await;
-      for calculation in calculations.into_iter() {
-        if let Some(field) = self.delegate.get_field(&calculation.field_id).await {
-          let cells = self
-            .get_or_fetch_cells(&calculation.field_id, &mut cells_by_field)
-            .await;
-          updates.extend(
-            self
-              .handle_cells_changed(&field, calculation.as_ref(), cells)
-              .await,
-          );
-        }
+    let calculations = self.delegate.get_all_calculations(&self.view_id).await;
+    for calculation in calculations {
+      if !row.cells.is_empty()
+        && !row.cells.contains_key(&calculation.field_id)
+        && calculation.calculation_type != CalculationType::Custom.value()
+      {
+        continue;
       }
-    }
-
-    // Iterate each cell in the row
-    for cell in cells {
-      let field_id = &cell.0;
-      let calculation = self.delegate.get_calculation(&self.view_id, field_id).await;
-      if let Some(calculation) = calculation {
+      if let Some(field) = self.delegate.get_field(&calculation.field_id).await {
         let cells = self
-          .get_or_fetch_cells(&calculation.field_id, &mut cells_by_field)
+          .delegate
+          .get_cells_for_field(&self.view_id, &field.id)
           .await;
-
-        if let Some(field) = self.delegate.get_field(field_id).await {
-          let changes = self
-            .handle_cells_changed(&field, calculation.as_ref(), cells)
-            .await;
-          updates.extend(changes);
-        }
+        updates.extend(self.handle_cells_changed(&field, &calculation, cells).await);
       }
     }
 
@@ -304,25 +287,6 @@ impl CalculationsController {
     }
   }
 
-  async fn get_or_fetch_cells<'a>(
-    &'a self,
-    field_id: &'a str,
-    cells_by_field: &'a mut DashMap<String, Vec<Arc<Cell>>>,
-  ) -> Vec<Arc<Cell>> {
-    let cells = cells_by_field.get(field_id).map(|entry| entry.to_vec());
-    match cells {
-      None => {
-        let fetch_cells = self
-          .delegate
-          .get_cells_for_field(&self.view_id, field_id)
-          .await;
-        cells_by_field.insert(field_id.to_string(), fetch_cells.clone());
-        fetch_cells
-      },
-      Some(cells) => cells,
-    }
-  }
-
   /// field_cells will be the cells that belong to the field with field_id
   pub async fn handle_cells_changed(
     &self,
@@ -335,7 +299,7 @@ impl CalculationsController {
       .update_calculation(calculation, field, field_cells)
       .await;
     if let Some(update) = update {
-      updates.push(CalculationPB::from(&update));
+      updates.push(self.calculation_pb(&update).await);
       self
         .delegate
         .update_calculation(&self.view_id, update)
@@ -352,15 +316,88 @@ impl CalculationsController {
     field: &Field,
     cells: Vec<Arc<Cell>>,
   ) -> Option<Calculation> {
-    let value = self
-      .calculations_service
-      .calculate(field, calculation.calculation_type, cells);
+    let value = self.calculate_value(calculation, field, cells).await;
 
     if value != calculation.value {
       return Some(calculation.with_value(value));
     }
 
     None
+  }
+
+  pub async fn bind_custom_formula(&self, source: &str) -> FlowyResult<Formula> {
+    let fields = self.delegate.get_fields(&self.view_id).await;
+    Ok(Formula::new(source, FormulaMode::Calculation)?.bind(&fields, FormulaMode::Calculation)?)
+  }
+
+  async fn calculation_pb(&self, calculation: &Calculation) -> CalculationPB {
+    let fields = if calculation.formula.is_some() {
+      self.delegate.get_fields(&self.view_id).await
+    } else {
+      Vec::new()
+    };
+    CalculationPB::from_calculation(calculation, &fields)
+  }
+
+  async fn calculate_value(
+    &self,
+    calculation: &Calculation,
+    field: &Field,
+    cells: Vec<Arc<Cell>>,
+  ) -> String {
+    if calculation.calculation_type != CalculationType::Custom.value() {
+      return self
+        .calculations_service
+        .calculate(field, calculation.calculation_type, cells);
+    }
+    match self.calculate_custom(calculation).await {
+      Ok(value) => value,
+      Err(error) => {
+        error!(calculation_id = %calculation.id, %error, "Custom calculation failed");
+        error.to_string()
+      },
+    }
+  }
+
+  async fn calculate_custom(&self, calculation: &Calculation) -> FormulaResult<String> {
+    let formula = calculation
+      .formula
+      .as_ref()
+      .ok_or_else(|| FormulaError::value("A custom calculation needs a formula"))?;
+    let fields = self.delegate.get_fields(&self.view_id).await;
+    let formula = formula.bind(&fields, FormulaMode::Calculation)?;
+    let mut columns = HashMap::new();
+    for field_id in formula.columns.values() {
+      if columns.contains_key(field_id) {
+        continue;
+      }
+      let field = fields
+        .iter()
+        .find(|field| &field.id == field_id)
+        .ok_or_else(|| FormulaError::reference("The referenced column was deleted"))?;
+      let cells = self
+        .delegate
+        .get_cells_for_field(&self.view_id, field_id)
+        .await;
+      let mut values = Vec::new();
+      for cell in cells {
+        if let Some(value) = numeric_cell(field, &cell)? {
+          values.push(value);
+        }
+      }
+      columns.insert(field_id.clone(), values);
+    }
+    let value = formula.evaluate(FormulaMode::Calculation, |name, aggregate| {
+      let values = formula
+        .columns
+        .get(name)
+        .and_then(|id| columns.get(id))
+        .ok_or_else(|| FormulaError::reference(format!("Column \"{name}\" was not found")))?;
+      aggregate
+        .ok_or_else(|| FormulaError::value("An aggregate function is required"))?
+        .calculate(values)
+    })?;
+    Ok(value.normalize().to_string())
   }
 
   pub async fn did_receive_changes(
@@ -377,30 +414,18 @@ impl CalculationsController {
 
       let field = self.delegate.get_field(&insert.field_id).await?;
 
-      let value = self
-        .calculations_service
-        .calculate(&field, insert.calculation_type, cells);
+      let value = self.calculate_value(insert, &field, cells).await;
 
       notification = Some(CalculationChangesetNotificationPB::from_insert(
         &self.view_id,
-        vec![CalculationPB {
-          id: insert.id.clone(),
-          field_id: insert.field_id.clone(),
-          calculation_type: CalculationType::from(insert.calculation_type),
-          value,
-        }],
+        vec![CalculationPB::from(&insert.with_value(value))],
       ))
     }
 
     if let Some(delete) = &changeset.delete_calculation {
       notification = Some(CalculationChangesetNotificationPB::from_delete(
         &self.view_id,
-        vec![CalculationPB {
-          id: delete.id.clone(),
-          field_id: delete.field_id.clone(),
-          calculation_type: CalculationType::from(delete.calculation_type),
-          value: delete.value.clone(),
-        }],
+        vec![CalculationPB::from(delete)],
       ))
     }
 

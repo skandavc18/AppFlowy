@@ -30,12 +30,19 @@ class WorkspaceFileMigrator {
     final stored = view.workspaceItem?.storageUrl;
     if (stored != null && stored.isNotEmpty) {
       // The url is the absolute path the file was copied to when it was
-      // imported. If the data folder has moved since, the same file is still
-      // in storage under its own name — adopt that path so the view mends
-      // itself instead of failing on every open.
+      // imported. If the data folder has moved or came from another device/OS,
+      // the same file is in `<dataPath>/files/<name>` — resolve it locally
+      // without rewriting `view.extra` across synced OSes when it already lives
+      // in a `files/` folder.
       final resolved = await resolveLocalStorageFilePath(stored);
       if (resolved != null && resolved != stored) {
-        await _persist(view, resolved, size: await File(resolved).length());
+        final normalized = stored.replaceAll('\\', '/');
+        final segments = p.posix.split(normalized);
+        final alreadyInFilesDir = segments.length >= 2 &&
+            segments[segments.length - 2] == 'files';
+        if (!alreadyInFilesDir) {
+          await _persist(view, resolved, size: await File(resolved).length());
+        }
         return resolved;
       }
       return stored;

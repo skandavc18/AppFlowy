@@ -18,10 +18,13 @@ class MobileRowDetailNumberCellSkin extends IEditableNumberCellSkin {
   ) {
     return TextField(
       controller: textEditingController,
-      keyboardType: const TextInputType.numberWithOptions(
-        signed: true,
-        decimal: true,
-      ),
+      keyboardType: TextInputType.text,
+      autocorrect: false,
+      enableSuggestions: false,
+      smartQuotesType: SmartQuotesType.disabled,
+      smartDashesType: SmartDashesType.disabled,
+      textInputAction: TextInputAction.done,
+      onSubmitted: (_) => focusNode.unfocus(),
       focusNode: focusNode,
       style: Theme.of(context).textTheme.bodyMedium?.copyWith(fontSize: 16),
       decoration: InputDecoration(

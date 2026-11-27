@@ -7,7 +7,7 @@ import 'cell_data_persistence.dart';
 
 typedef TextCellController = CellController<String, String>;
 typedef CheckboxCellController = CellController<CheckboxCellDataPB, String>;
-typedef NumberCellController = CellController<String, String>;
+typedef NumberCellController = CellController<NumberCellData, String>;
 typedef SelectOptionCellController
     = CellController<SelectOptionCellDataPB, String>;
 typedef ChecklistCellController = CellController<ChecklistCellDataPB, String>;
@@ -72,6 +72,7 @@ CellController makeCellController(
         rowCache: rowCache,
         cellDataLoader: CellDataLoader(
           parser: NumberCellDataParser(),
+          cellParser: NumberCellData.fromCell,
           reloadOnFieldChange: true,
         ),
         cellDataPersistence: TextCellDataPersistence(),

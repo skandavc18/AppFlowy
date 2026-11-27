@@ -18,6 +18,10 @@ use crate::services::field::{
 };
 use crate::services::field_settings::{FieldSettings, default_field_settings_by_layout_map};
 use crate::services::filter::{Filter, FilterChangeset};
+use crate::services::formula::{
+  FormulaMode, NUMBER_FORMULA, NUMBER_FORMULA_ERROR, cell_formula, cell_formula_error,
+  recalculate_row,
+};
 use crate::services::group::{GroupChangeset, GroupSetting, default_group_setting};
 use crate::services::share::csv::{CSVExport, CSVFormat, RelationNames};
 use crate::services::sort::Sort;
@@ -98,8 +102,6 @@ impl DatabaseEditor {
     let database_cancellation = Arc::new(RwLock::new(None));
     // Receive database sync state and send to frontend via the notification
     observe_sync_state(&database_id, &database).await;
-    // observe_field_change(&database_id, &database).await;
-    observe_rows_change(&database_id, &database, &notification_sender).await;
 
     // Used to cache the view of the database for fast access.
     let editor_by_view_id = Arc::new(RwLock::new(EditorByViewId::default()));
@@ -147,6 +149,8 @@ impl DatabaseEditor {
       un_finalized_rows_cancellation: Arc::new(Default::default()),
       finalized_rows: Arc::new(finalized_rows),
     });
+    observe_rows_change(&database_id.to_string(), &this, &notification_sender).await;
+    observe_field_change(&database_id.to_string(), &this).await;
     observe_block_event(&database_id, &this).await;
     observe_view_change(&database_id, &this).await;
     Ok(this)
@@ -330,7 +334,14 @@ impl DatabaseEditor {
 
   pub async fn get_all_calculations(&self, view_id: &str) -> RepeatedCalculationsPB {
     if let Ok(view_editor) = self.database_views.get_or_init_view_editor(view_id).await {
-      view_editor.v_get_all_calculations().await.into()
+      let calculations = view_editor.v_get_all_calculations().await;
+      let fields = self.database.read().await.get_fields(None);
+      RepeatedCalculationsPB {
+        items: calculations
+          .iter()
+          .map(|calculation| CalculationPB::from_calculation(calculation, &fields))
+          .collect(),
+      }
     } else {
       RepeatedCalculationsPB { items: vec![] }
     }
@@ -1065,19 +1076,44 @@ impl DatabaseEditor {
   }
 
   pub async fn get_cell_pb(&self, field_id: &str, row_id: &RowId) -> Option<CellPB> {
+    let field = self.database.read().await.get_field(field_id)?;
+    let field_type = FieldType::from(field.field_type);
+    if field_type == FieldType::Number {
+      if let Err(error) = self.recalculate_number_formulas(row_id).await {
+        error!("Failed to refresh number formulas: {:?}", error);
+      }
+    }
     let (field, cell) = {
       let cell = self.get_cell(field_id, row_id).await?;
-      let field = self.database.read().await.get_field(field_id)?;
       (field, cell)
     };
 
-    let field_type = FieldType::from(field.field_type);
     let cell_bytes = get_cell_protobuf(&cell, &field, Some(self.cell_cache.clone()));
+    let mut formula_error = cell_formula_error(&cell).to_owned();
+    let formula = if field_type == FieldType::Number {
+      let fields = self.database.read().await.get_fields(None);
+      match cell_formula(&cell).and_then(|formula| {
+        formula
+          .map(|formula| formula.display_source(&fields, FormulaMode::Row))
+          .transpose()
+      }) {
+        Ok(formula) => formula.unwrap_or_default(),
+        Err(error) => {
+          error!("Failed to read number formula: {:?}", error);
+          formula_error = error.to_string();
+          String::new()
+        },
+      }
+    } else {
+      String::new()
+    };
     Some(CellPB {
       field_id: field_id.to_string(),
       row_id: row_id.clone().into(),
       data: cell_bytes.to_vec(),
       field_type: Some(field_type),
+      formula,
+      formula_error,
     })
   }
 
@@ -1151,23 +1187,81 @@ impl DatabaseEditor {
     field_id: &str,
     new_cell: Cell,
   ) -> FlowyResult<()> {
-    // Get the old row before updating the cell. It would be better to get the old cell
-    let old_row = self.get_row(view_id, row_id).await;
-    trace!("[Database Row]: update cell: {:?}", new_cell);
     self
-      .update_row(row_id.clone(), |row_update| {
-        row_update
-          .set_last_modified(timestamp())
-          .update_cells(|cell_update| {
-            cell_update.insert(field_id, new_cell);
-          });
-      })
-      .await?;
+      .update_cell_inner(view_id, row_id, field_id, Some(new_cell))
+      .await
+  }
 
-    self
-      .did_update_row(view_id, row_id, field_id, old_row)
-      .await;
+  async fn ensure_row_initialized(&self, row_id: &RowId) -> FlowyResult<()> {
+    if self.finalized_rows.get(row_id.as_str()).await.is_none() {
+      info!(
+        "[Database Row]: row:{} is not finalized when editing, init it",
+        row_id
+      );
+      self.init_database_row(row_id).await?;
+    }
+    Ok(())
+  }
 
+  async fn update_cell_inner(
+    &self,
+    view_id: &str,
+    row_id: &RowId,
+    field_id: &str,
+    new_cell: Option<Cell>,
+  ) -> FlowyResult<()> {
+    self.ensure_row_initialized(row_id).await?;
+    let (old_row, changed_fields) = {
+      let mut database = self.database.write().await;
+      let old_row = database.get_row(row_id).await;
+      let fields = database.get_fields(None);
+      let mut cells = old_row.cells.clone();
+      let mut changes = HashMap::new();
+      match new_cell {
+        Some(mut cell) => {
+          if old_row
+            .cells
+            .get(field_id)
+            .is_some_and(|cell| cell.contains_key(NUMBER_FORMULA))
+          {
+            cell
+              .entry(NUMBER_FORMULA.into())
+              .or_insert(collab::preclude::Any::Null);
+            cell.entry(NUMBER_FORMULA_ERROR.into()).or_insert("".into());
+          }
+          cells.insert(field_id.to_owned(), cell.clone());
+          changes.insert(field_id.to_owned(), Some(cell));
+        },
+        None => {
+          cells.remove(field_id);
+          changes.insert(field_id.to_owned(), None);
+        },
+      }
+      for (id, cell) in recalculate_row(&fields, &cells, Some(field_id))? {
+        changes.insert(id, Some(cell));
+      }
+      let changed_fields = changes.keys().cloned().collect::<Vec<_>>();
+      database
+        .update_row(row_id.clone(), |row_update| {
+          row_update
+            .set_last_modified(timestamp())
+            .update_cells(|mut cells| {
+              for (id, cell) in changes {
+                cells = match cell {
+                  Some(cell) => cells.insert(&id, cell),
+                  None => cells.clear(&id),
+                };
+              }
+            });
+        })
+        .await;
+      (old_row, changed_fields)
+    };
+    for field in changed_fields {
+      self
+        .did_update_row(view_id, row_id, &field, Some(old_row.clone()))
+        .await;
+    }
     Ok(())
   }
 
@@ -1175,34 +1269,60 @@ impl DatabaseEditor {
   where
     F: FnOnce(RowUpdate),
   {
-    if self.finalized_rows.get(row_id.as_str()).await.is_none() {
-      info!(
-        "[Database Row]: row:{} is not finalized when editing, init it",
-        row_id
-      );
-      self.init_database_row(&row_id).await?;
+    self.ensure_row_initialized(&row_id).await?;
+    let mut database = self.database.write().await;
+    database.update_row(row_id.clone(), modify).await;
+    let row = database.get_row(&row_id).await;
+    let updates = recalculate_row(&database.get_fields(None), &row.cells, None)?;
+    if !updates.is_empty() {
+      database
+        .update_row(row_id, |row| {
+          row.update_cells(|mut cells| {
+            for (id, cell) in updates {
+              cells = cells.insert(&id, cell);
+            }
+          });
+        })
+        .await;
     }
-    self.database.write().await.update_row(row_id, modify).await;
     Ok(())
   }
 
   pub async fn clear_cell(&self, view_id: &str, row_id: RowId, field_id: &str) -> FlowyResult<()> {
-    // Get the old row before updating the cell. It would be better to get the old cell
-    let old_row = self.get_row(view_id, &row_id).await;
     self
-      .update_row(row_id.clone(), |row_update| {
-        row_update
-          .set_last_modified(timestamp())
-          .update_cells(|cell_update| {
-            cell_update.clear(field_id);
+      .update_cell_inner(view_id, &row_id, field_id, None)
+      .await
+  }
+
+  pub(crate) async fn recalculate_number_formulas(&self, row_id: &RowId) -> FlowyResult<()> {
+    let (old_row, row, changed_fields) = {
+      let mut database = self.database.write().await;
+      let old_row = database.get_row(row_id).await;
+      let updates = recalculate_row(&database.get_fields(None), &old_row.cells, None)?;
+      if updates.is_empty() {
+        return Ok(());
+      }
+      let changed_fields = updates.iter().map(|(id, _)| id.clone()).collect::<Vec<_>>();
+      database
+        .update_row(row_id.clone(), |row| {
+          row.update_cells(|mut cells| {
+            for (id, cell) in updates {
+              cells = cells.insert(&id, cell);
+            }
           });
-      })
-      .await?;
-
-    self
-      .did_update_row(view_id, &row_id, field_id, old_row)
-      .await;
-
+        })
+        .await;
+      let row = database.get_row(row_id).await;
+      (Some(old_row), row, changed_fields)
+    };
+    for view in self.database_views.editors().await {
+      for field_id in &changed_fields {
+        view
+          .v_did_update_row(&old_row, &row, Some(field_id.clone()))
+          .await;
+        view.v_update_calculate(field_id).await;
+      }
+    }
     Ok(())
   }
 

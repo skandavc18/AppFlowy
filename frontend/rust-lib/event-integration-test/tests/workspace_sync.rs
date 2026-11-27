@@ -221,7 +221,8 @@ async fn two_computers_join_merge_and_restore() {
   assert!(!a.export_changes(&folder.join("a-3.changes")).await.wrote);
   assert!(!b.export_changes(&folder.join("b-3.changes")).await.wrote);
 
-  // A page created on one computer arrives on the other.
+  // A page created on one computer arrives on the other, including nested
+  // child views and trash updates without restarting the receiving app.
   let second = a.test.create_document("Made on A").await;
   a.test.insert_document_text(&second.id, "New page", 0).await;
   let a4 = folder.join("a-4.changes");
@@ -235,6 +236,29 @@ async fn two_computers_join_merge_and_restore() {
     .await
     .iter()
     .any(|view| view.id == second.id));
+  // Prime B's in-memory view cache for `second`, then create and trash a child
+  // view on A in rapid succession and confirm B's cached view hierarchy updates.
+  assert!(b.test.get_view(&second.id).await.child_views.is_empty());
+  let nested = a.test.create_view(&second.id, "Nested on A".to_string()).await;
+  let a5 = folder.join("a-5.changes");
+  assert!(a.export_changes(&a5).await.wrote);
+  b.import(&a5).await;
+  assert_eq!(
+    b.test
+      .get_view(&second.id)
+      .await
+      .child_views
+      .iter()
+      .map(|v| v.id.as_str())
+      .collect::<Vec<_>>(),
+    vec![nested.id.as_str()]
+  );
+  a.test.delete_view(&nested.id).await;
+  let a6 = folder.join("a-6.changes");
+  assert!(a.export_changes(&a6).await.wrote);
+  b.import(&a6).await;
+  assert!(b.test.get_view(&second.id).await.child_views.is_empty());
+  assert!(b.test.get_trash().await.items.iter().any(|t| t.id == nested.id));
 
   // Restoring puts the workspace back exactly as the snapshot had it.
   a.schedule_restore(&base).await;

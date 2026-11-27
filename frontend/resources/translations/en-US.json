@@ -2764,6 +2764,7 @@
     "menuName": "Grid",
     "referencedGridPrefix": "View of",
     "calculate": "Calculate",
+    "copyFailed": "Could not copy the table. The original table was not changed.",
     "calculationTypeLabel": {
       "none": "None",
       "average": "Average",
@@ -2775,7 +2776,14 @@
       "countEmpty": "Count empty",
       "countEmptyShort": "EMPTY",
       "countNonEmpty": "Count not empty",
-      "countNonEmptyShort": "FILLED"
+      "countNonEmptyShort": "FILLED",
+      "custom": "Custom"
+    },
+    "formula": {
+      "label": "Formula",
+      "required": "Enter a formula.",
+      "customCalculation": "Custom calculation",
+      "calculationHelp": "Use +, -, *, / and parentheses with sum, average, min, max, median, or count. Reference numeric columns by name, for example: =sum(column(\"Revenue\"))-sum(column(\"Cost\"))."
     },
     "media": {
       "rename": "Rename",

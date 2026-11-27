@@ -14,9 +14,11 @@ class CellDataLoader<T> {
   CellDataLoader({
     required this.parser,
     this.reloadOnFieldChange = false,
+    this.cellParser,
   });
 
   final CellDataParser<T> parser;
+  final T? Function(CellPB)? cellParser;
 
   /// Reload the cell data if the field is changed.
   final bool reloadOnFieldChange;
@@ -32,7 +34,9 @@ class CellDataLoader<T> {
       (result) => result.fold(
         (CellPB cell) {
           try {
-            return parser.parserData(cell.data);
+            return cellParser != null
+                ? cellParser!(cell)
+                : parser.parserData(cell.data);
           } catch (e, s) {
             Log.error('$parser parser cellData failed, $e');
             Log.error('Stack trace \n $s');
@@ -77,11 +81,31 @@ class CheckboxCellDataParser implements CellDataParser<CheckboxCellDataPB> {
   }
 }
 
-class NumberCellDataParser implements CellDataParser<String> {
+class NumberCellData {
+  const NumberCellData({
+    required this.value,
+    this.formula = '',
+    this.error = '',
+  });
+
+  factory NumberCellData.fromCell(CellPB cell) => NumberCellData(
+        value: utf8.decode(cell.data),
+        formula: cell.formula,
+        error: cell.formulaError,
+      );
+
+  final String value;
+  final String formula;
+  final String error;
+
+  String get displayValue => error.isEmpty ? value : error;
+}
+
+class NumberCellDataParser implements CellDataParser<NumberCellData> {
   @override
-  String? parserData(List<int> data) {
+  NumberCellData? parserData(List<int> data) {
     try {
-      return utf8.decode(data);
+      return NumberCellData(value: utf8.decode(data));
     } catch (e) {
       Log.error("Failed to parse number data: $e");
       return null;

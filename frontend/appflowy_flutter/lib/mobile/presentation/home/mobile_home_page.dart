@@ -18,6 +18,7 @@ import 'package:appflowy/workspace/presentation/encryption/workspace_lock_screen
 import 'package:appflowy/workspace/presentation/home/errors/workspace_failed_screen.dart';
 import 'package:appflowy/workspace/presentation/home/home_sizes.dart';
 import 'package:appflowy/workspace/presentation/home/menu/menu_shared_state.dart';
+import 'package:appflowy/workspace/presentation/home/menu/sidebar/header/sidebar_sync_button.dart';
 import 'package:appflowy/workspace/presentation/home/workspace_sync_host.dart';
 import 'package:appflowy/workspace/presentation/widgets/dialogs.dart';
 import 'package:appflowy_backend/dispatch/dispatch.dart';
@@ -219,6 +220,15 @@ class _HomePageState extends State<_HomePage> {
                 ),
                 child: MobileHomePageHeader(
                   userProfile: widget.userProfile,
+                ),
+              ),
+              const WorkspaceSyncAttentionBanner(
+                isMobile: true,
+                margin: EdgeInsets.fromLTRB(
+                  HomeSpaceViewSizes.mHorizontalPadding,
+                  2,
+                  HomeSpaceViewSizes.mHorizontalPadding,
+                  6,
                 ),
               ),
 

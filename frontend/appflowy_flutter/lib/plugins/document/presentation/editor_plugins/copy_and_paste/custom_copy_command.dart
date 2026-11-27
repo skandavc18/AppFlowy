@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:appflowy/plugins/document/presentation/editor_plugins/copy_and_paste/clipboard_service.dart';
+import 'package:appflowy/plugins/document/presentation/editor_plugins/copy_and_paste/paste_from_in_app_json.dart';
 import 'package:appflowy/plugins/document/presentation/editor_plugins/plugins.dart';
 import 'package:appflowy/startup/startup.dart';
 import 'package:appflowy_editor/appflowy_editor.dart';
@@ -141,7 +142,18 @@ Node _handleNode(Node node, [bool isCut = false]) {
     return node.deepCopy();
   }
 
-  final newChildren = node.children.map(_handleNode).toList();
+  final newChildren =
+      node.children.map((child) => _handleNode(child, isCut)).toList();
+
+  if (isDatabaseBlock(node)) {
+    return node.copyWith(
+      attributes: {
+        ...node.attributes,
+        DatabaseBlockKeys.wasCut: true,
+      },
+      children: newChildren,
+    );
+  }
 
   if (node.type == SubPageBlockKeys.type) {
     return node.copyWith(

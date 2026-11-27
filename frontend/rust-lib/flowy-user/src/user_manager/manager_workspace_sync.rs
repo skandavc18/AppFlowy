@@ -127,13 +127,28 @@ impl UserManager {
     sync_state_path: &str,
   ) -> FlowyResult<ImportSummary> {
     let source = self.workspace_sync_source()?;
+    let workspace_id = source.store.workspace_id.clone();
     let path = PathBuf::from(path);
     let state_path = optional_path(sync_state_path);
-    run_blocking(move || {
+    let summary = run_blocking(move || {
       let _turn = WORKSPACE_SYNC_LOCK.lock().unwrap_or_else(|err| err.into_inner());
       import_bundle(&source.store, &path, state_path.as_deref())
     })
-    .await
+    .await?;
+    if summary.live > 0 || summary.created > 0 || summary.merged > 0 {
+      if let Err(err) = self
+        .user_workspace_service
+        .did_import_workspace_changes(&workspace_id)
+        .await
+      {
+        tracing::warn!(
+          "[Workspace sync] folder refresh after import failed for {}: {}",
+          workspace_id,
+          err
+        );
+      }
+    }
+    Ok(summary)
   }
 
   /// Sets the snapshot at [path] aside to replace its workspace when AppFlowy

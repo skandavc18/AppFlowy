@@ -19,6 +19,10 @@ class DesktopRowDetailNumberCellSkin extends IEditableNumberCellSkin {
     return TextField(
       controller: textEditingController,
       focusNode: focusNode,
+      autocorrect: false,
+      enableSuggestions: false,
+      smartQuotesType: SmartQuotesType.disabled,
+      smartDashesType: SmartDashesType.disabled,
       onEditingComplete: () => focusNode.unfocus(),
       onSubmitted: (_) => focusNode.unfocus(),
       style: Theme.of(context).textTheme.bodyMedium,

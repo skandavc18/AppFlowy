@@ -1,5 +1,6 @@
 import 'package:appflowy/features/workspace/logic/workspace_bloc.dart';
 import 'package:appflowy/mobile/presentation/home/mobile_folders.dart';
+import 'package:appflowy/workspace/application/sync/sync_engine.dart';
 import 'package:appflowy/workspace/presentation/home/home_sizes.dart';
 import 'package:appflowy_backend/protobuf/flowy-user/protobuf.dart';
 import 'package:flutter/material.dart';
@@ -25,7 +26,9 @@ class _MobileHomeSpaceState extends State<MobileHomeSpace>
     final workspaceId =
         context.read<UserWorkspaceBloc>().state.currentWorkspace?.workspaceId ??
             '';
-    return SingleChildScrollView(
+    final engine = WorkspaceSyncEngine.instance;
+    final scrollView = SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
       child: Padding(
         padding: EdgeInsets.only(
           top: HomeSpaceViewSizes.mVerticalPadding,
@@ -38,6 +41,19 @@ class _MobileHomeSpaceState extends State<MobileHomeSpace>
           showFavorite: false,
         ),
       ),
+    );
+    return ListenableBuilder(
+      listenable: Listenable.merge([engine, engine.settings]),
+      builder: (context, child) {
+        if (!engine.isBoundHere || engine.isAllPaused) {
+          return child!;
+        }
+        return RefreshIndicator(
+          onRefresh: engine.syncNow,
+          child: child!,
+        );
+      },
+      child: scrollView,
     );
   }
 }

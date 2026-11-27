@@ -17,6 +17,8 @@ extension CalcTypeLabel on CalculationType {
           LocaleKeys.grid_calculationTypeLabel_countEmpty.tr(),
         CalculationType.CountNonEmpty =>
           LocaleKeys.grid_calculationTypeLabel_countNonEmpty.tr(),
+        CalculationType.Custom =>
+          LocaleKeys.grid_calculationTypeLabel_custom.tr(),
         _ => throw UnimplementedError(
             'Label for $this has not been implemented',
           ),

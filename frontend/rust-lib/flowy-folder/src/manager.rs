@@ -8,8 +8,8 @@ use crate::entities::{
   view_pb_without_child_views_from_arc,
 };
 use crate::manager_observer::{
-  ChildViewChangeReason, notify_child_views_changed, notify_did_update_workspace,
-  notify_parent_view_did_change,
+  ChildViewChangeReason, notify_child_views_changed, notify_did_update_section_views,
+  notify_did_update_workspace, notify_parent_view_did_change,
 };
 use crate::notification::{FolderNotification, folder_notification_builder};
 use crate::publish_util::{generate_publish_name, view_pb_to_publish_view};
@@ -30,8 +30,8 @@ use collab_entity::{CollabType, EncodedCollab};
 use collab_folder::folder_diff::FolderViewChange;
 use collab_folder::hierarchy_builder::{ParentChildViews, ViewExtraBuilder};
 use collab_folder::{
-  Folder, FolderData, FolderNotify, Section, SectionItem, SpacePermission, TrashInfo, View,
-  ViewLayout, ViewUpdate, Workspace,
+  Folder, FolderBody, FolderData, FolderNotify, Section, SectionItem, SpacePermission, TrashInfo,
+  View, ViewLayout, ViewUpdate, Workspace,
 };
 use collab_integrate::CollabKVDB;
 use collab_integrate::collab_builder::{
@@ -73,6 +73,7 @@ pub trait FolderUser: Send + Sync {
 
 pub struct FolderManager {
   pub(crate) mutex_folder: ArcSwapOption<RwLock<Folder>>,
+  pub(crate) folder_notifier: ArcSwapOption<FolderNotify>,
   pub(crate) collab_builder: Arc<AppFlowyCollabBuilder>,
   pub(crate) user: Arc<dyn FolderUser>,
   pub(crate) operation_handlers: FolderOperationHandlers,
@@ -98,6 +99,7 @@ impl FolderManager {
     let manager = Self {
       user,
       mutex_folder: Default::default(),
+      folder_notifier: Default::default(),
       collab_builder,
       operation_handlers: Default::default(),
       cloud_service,
@@ -117,6 +119,77 @@ impl FolderManager {
       .cloud_service
       .upgrade()
       .ok_or_else(FlowyError::ref_drop)
+  }
+
+  /// Rebuilds the in-memory `FolderBody` cache from the live CRDT collab after
+  /// `import_workspace_changes` merges remote updates, and broadcasts fresh
+  /// workspace, section, view, favorite, recent, and trash notifications so
+  /// both desktop sidebars and mobile home views update immediately.
+  pub async fn refresh_after_workspace_sync_import(
+    &self,
+    workspace_id: &str,
+  ) -> FlowyResult<()> {
+    let Ok(ws_uuid) = Uuid::from_str(workspace_id) else {
+      return Ok(());
+    };
+    if let Ok(active_ws) = self.user.workspace_id() {
+      if active_ws != ws_uuid {
+        return Ok(());
+      }
+    }
+    let Some(lock) = self.mutex_folder.load_full() else {
+      return Ok(());
+    };
+
+    let (view_pbs, favorite_pbs, repeated_trash) = {
+      let mut folder = lock.write().await;
+      let uid = folder.uid().clone();
+      let notifier = self.folder_notifier.load_full().map(|n| (*n).clone());
+      if let Ok(fresh_body) = FolderBody::open(&mut folder.collab, uid, notifier) {
+        folder.body = fresh_body;
+      }
+
+      notify_did_update_workspace(&ws_uuid, &folder);
+      notify_did_update_section_views(&ws_uuid, &folder);
+
+      let filtered_ids = Self::get_view_ids_should_be_filtered(&folder);
+      let all_views = folder.get_all_views();
+      let mut view_pbs = Vec::with_capacity(all_views.len());
+      let mut favorite_pbs = Vec::new();
+      for view in all_views {
+        if filtered_ids.contains(&view.id) {
+          continue;
+        }
+        let child_views = folder
+          .get_views_belong_to(&view.id)
+          .into_iter()
+          .filter(|child| !filtered_ids.contains(&child.id))
+          .collect::<Vec<_>>();
+        let pb = view_pb_with_child_views(view.clone(), child_views);
+        if view.is_favorite {
+          favorite_pbs.push(pb.clone());
+        }
+        view_pbs.push(pb);
+      }
+      let repeated_trash: RepeatedTrashPB = folder.get_my_trash_info().into();
+      (view_pbs, favorite_pbs, repeated_trash)
+    };
+
+    for pb in view_pbs {
+      folder_notification_builder(&pb.id, FolderNotification::DidUpdateView)
+        .payload(pb)
+        .send();
+    }
+    folder_notification_builder("favorite", FolderNotification::DidFavoriteView)
+      .payload(RepeatedViewPB {
+        items: favorite_pbs,
+      })
+      .send();
+    folder_notification_builder("trash", FolderNotification::DidUpdateTrash)
+      .payload(repeated_trash)
+      .send();
+    self.send_update_recent_views_notification().await;
+    Ok(())
   }
 
   pub fn register_operation_handler(

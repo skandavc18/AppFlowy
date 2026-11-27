@@ -103,6 +103,15 @@ Future<void> doPaste(
   );
   try {
     await _doPaste(editorState, target, attachments);
+  } on DatabaseBlockPasteException {
+    Log.error('Unable to paste an independent database copy.');
+    if (target.isCurrent && context != null && context.mounted) {
+      showToastNotification(
+        context: context,
+        type: ToastificationType.error,
+        message: LocaleKeys.grid_copyFailed.tr(),
+      );
+    }
   } catch (_) {
     // Neither source paths, clipboard contents, nor upload credentials belong
     // in paste feedback. Also consume async shortcut failures, not just taps.
@@ -147,7 +156,12 @@ Future<void> _doPaste(
 
   // try to paste the content in order, if any of them is failed, then try the next one
   if (inAppJson != null && inAppJson.isNotEmpty) {
-    if (await editorState.pasteInAppJson(inAppJson)) {
+    if (await editorState.pasteInAppJson(
+      inAppJson,
+      parentViewId:
+          editorState.document.root.context?.read<DocumentBloc?>()?.documentId,
+      target: target,
+    )) {
       return Log.info('Pasted in app json');
     }
   }

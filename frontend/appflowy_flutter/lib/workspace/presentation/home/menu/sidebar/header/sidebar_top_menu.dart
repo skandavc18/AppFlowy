@@ -6,6 +6,7 @@ import 'package:appflowy/shared/window_title_bar.dart';
 import 'package:appflowy/shared/workspace_tokens.dart';
 import 'package:appflowy/workspace/application/home/home_setting_bloc.dart';
 import 'package:appflowy/workspace/presentation/home/home_sizes.dart';
+import 'package:appflowy/workspace/presentation/home/menu/sidebar/header/sidebar_sync_button.dart';
 import 'package:appflowy/workspace/presentation/home/menu/sidebar_design.dart';
 import 'package:easy_localization/easy_localization.dart';
 import 'package:flutter/material.dart';
@@ -37,6 +38,12 @@ class SidebarTopMenu extends StatelessWidget {
             const SizedBox(
               width: WorkspaceTokens.space3,
               child: WindowDragTarget(),
+            ),
+            ValueListenableBuilder<bool>(
+              valueListenable: isSidebarOnHover,
+              builder: (_, hovered, __) => SidebarSyncStatusButton(
+                isHover: hovered,
+              ),
             ),
             // A narrow overlay drawer covers the shell's grouped controls.
             // Keep a local dismiss target only in that exceptional layout.

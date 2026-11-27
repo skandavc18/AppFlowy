@@ -3,6 +3,8 @@ use collab::preclude::encoding::serde::from_any;
 use collab_database::views::{CalculationMap, CalculationMapBuilder};
 use serde::Deserialize;
 
+use crate::services::formula::Formula;
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Calculation {
   pub id: String,
@@ -11,12 +13,15 @@ pub struct Calculation {
   pub calculation_type: i64,
   #[serde(default, rename = "calculation_value")]
   pub value: String,
+  #[serde(default)]
+  pub formula: Option<Formula>,
 }
 
 const CALCULATION_ID: &str = "id";
 const FIELD_ID: &str = "field_id";
 const CALCULATION_TYPE: &str = "ty";
 const CALCULATION_VALUE: &str = "calculation_value";
+const CALCULATION_FORMULA: &str = "formula";
 
 impl From<Calculation> for CalculationMap {
   fn from(data: Calculation) -> Self {
@@ -25,6 +30,10 @@ impl From<Calculation> for CalculationMap {
       (FIELD_ID.into(), data.field_id.into()),
       (CALCULATION_TYPE.into(), Any::BigInt(data.calculation_type)),
       (CALCULATION_VALUE.into(), data.value.into()),
+      (
+        CALCULATION_FORMULA.into(),
+        data.formula.map(Any::from).unwrap_or(Any::Null),
+      ),
     ])
   }
 }
@@ -60,15 +69,14 @@ impl Calculation {
       field_id,
       calculation_type: calculation_type.unwrap_or(0),
       value: "".to_owned(),
+      formula: None,
     }
   }
 
   pub fn with_value(&self, value: String) -> Self {
     Self {
-      id: self.id.clone(),
-      field_id: self.field_id.clone(),
-      calculation_type: self.calculation_type,
       value,
+      ..self.clone()
     }
   }
 }

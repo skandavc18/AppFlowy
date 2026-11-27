@@ -61,6 +61,30 @@ Bundled extensions remain part of the application; their account data and
 choices are reset. If sign-out is rejected, local data is kept and automation
 resumes.
 
+### Database number formulas and copies
+
+Number properties accept arithmetic starting with `=`, including `+`, `-`,
+`*`, `/`, unary signs, and parentheses. For example, `=120*4` stores and displays
+`480`. A formula such as `=120*column("Quantity")` keeps a live reference to
+that number property in the same row. The result is displayed normally; focus
+the cell to edit its formula. Empty referenced number cells count as zero.
+References are bound to property IDs, so renaming a property does not break
+them. Invalid input does not replace the previous value. Division by zero,
+deleted/non-numeric references, and circular references report errors rather
+than silently turning into numbers.
+
+For number properties, **Calculate > Custom** accepts arithmetic combining
+`sum`, `average` (or `avg`), `min`, `max`, `median`, and `count` over numeric
+columns, for example `=sum(column("Revenue"))-sum(column("Cost"))`. It uses the
+same view rows as the built-in calculations. Empty cells are excluded from
+aggregates; an empty sum or count is zero, while other empty aggregates report
+an error. The formula is saved with the view and updates when its data changes.
+
+Copy/pasting a database block in a document makes an independent database copy
+under the destination document, including nested blocks and repeated pastes.
+Cut/paste retains the existing database, and explicit linked-view insertion
+still creates a reference.
+
 ### Background workflows on Linux
 
 In **Workflows > Background**, enable **Keep running after closing the window**

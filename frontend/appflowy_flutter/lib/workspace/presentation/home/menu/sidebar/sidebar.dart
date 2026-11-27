@@ -27,6 +27,7 @@ import 'package:appflowy/workspace/presentation/command_palette/command_palette.
 import 'package:appflowy/workspace/presentation/home/home_sizes.dart';
 import 'package:appflowy/workspace/presentation/home/menu/sidebar/footer/sidebar_footer.dart';
 import 'package:appflowy/workspace/presentation/home/menu/sidebar/footer/sidebar_upgrade_application_button.dart';
+import 'package:appflowy/workspace/presentation/home/menu/sidebar/header/sidebar_sync_button.dart';
 import 'package:appflowy/workspace/presentation/home/menu/sidebar/header/sidebar_top_menu.dart';
 import 'package:appflowy/workspace/presentation/home/menu/sidebar/header/sidebar_user.dart';
 import 'package:appflowy/workspace/presentation/home/menu/sidebar/shared/sidebar_folder.dart';
@@ -367,6 +368,14 @@ class _SidebarState extends State<_Sidebar> {
                                 ),
                         ),
                       ),
+                    ),
+                  ),
+                  const WorkspaceSyncAttentionBanner(
+                    margin: EdgeInsets.fromLTRB(
+                      HomeSizes.sidebarHorizontalInset,
+                      2,
+                      HomeSizes.sidebarHorizontalInset,
+                      4,
                     ),
                   ),
                   const VSpace(SidebarMetrics.space1),

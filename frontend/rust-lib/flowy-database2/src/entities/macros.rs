@@ -62,6 +62,7 @@ macro_rules! impl_into_calculation_type {
           5 => CalculationType::Count,
           6 => CalculationType::CountEmpty,
           7 => CalculationType::CountNonEmpty,
+          8 => CalculationType::Custom,
           _ => {
             tracing::error!("🔴 Can't parse CalculationType from value: {}", ty);
             CalculationType::Average
