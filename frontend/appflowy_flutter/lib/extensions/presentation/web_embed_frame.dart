@@ -7,6 +7,7 @@ import 'package:appflowy/core/helpers/url_launcher.dart';
 import 'package:appflowy/extensions/dart/web_embed_registry.dart';
 import 'package:appflowy/plugins/collection/views/bookmark/bookmark_web_environment.dart';
 import 'package:appflowy/shared/find_replace/webview_find.dart';
+import 'package:appflowy/shared/maps/google/google_maps_pages.dart';
 import 'package:appflowy/shared/scrolling/premium_scroll_behavior.dart';
 import 'package:appflowy/workspace/application/collections/bookmark/bookmark_request_policy.dart';
 import 'package:appflowy_backend/log.dart';
@@ -25,6 +26,27 @@ bool get canShowWebEmbedPages =>
 /// Stands in for the platform's answer, so tests reach both paths on any host.
 @visibleForTesting
 bool? debugCanShowWebEmbedPagesOverride;
+
+@visibleForTesting
+bool? debugCanRetainWebEmbedPagesOverride;
+
+@visibleForTesting
+void debugClearRetainedWebEmbedPages() => _retainedMapPages.clear();
+
+final _retainedMapPages = GoogleMapsIdlePages<_RetainedMapPage>(
+  dispose: (page) => InAppWebViewController.disposeKeepAlive(page.keepAlive),
+);
+
+class _RetainedMapPage {
+  _RetainedMapPage(this.url, this.language);
+
+  String url;
+  final String language;
+  final keepAlive = InAppWebViewKeepAlive();
+  bool created = false;
+  bool drawn = false;
+  bool cacheable = true;
+}
 
 /// How one site's page should be dressed inside a frame.
 @immutable
@@ -66,6 +88,7 @@ class WebEmbedFrame extends StatefulWidget {
     this.style = const WebEmbedPageStyle(),
     this.options = const WebEmbedViewOptions(),
     this.placeholder,
+    this.retainLoadedPage = false,
   });
 
   final String url;
@@ -78,6 +101,9 @@ class WebEmbedFrame extends StatefulWidget {
 
   /// Shown until the page has drawn. A small spinner when null.
   final Widget? placeholder;
+
+  /// Keeps a loaded Android map briefly when its frame leaves the document.
+  final bool retainLoadedPage;
 
   @override
   State<WebEmbedFrame> createState() => _WebEmbedFrameState();
@@ -124,6 +150,8 @@ class _WebEmbedFrameState extends State<WebEmbedFrame> {
   InAppWebViewController? _controller;
   WebViewEnvironment? _environment;
   bool _environmentReady = false;
+  _RetainedMapPage? _retainedPage;
+  bool _retentionChosen = false;
 
   bool _loading = true;
   bool _failed = false;
@@ -176,6 +204,17 @@ class _WebEmbedFrameState extends State<WebEmbedFrame> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (!_retentionChosen) {
+      _retentionChosen = true;
+      if (_canRetainPage) {
+        final language = Localizations.localeOf(context).toLanguageTag();
+        _retainedPage = _retainedMapPages.take(
+              (page) => page.url == widget.url && page.language == language,
+            ) ??
+            _RetainedMapPage(widget.url, language);
+        _loading = !_retainedPage!.drawn;
+      }
+    }
     // ⚠️ Creating a platform view while a route is still animating takes the
     // Windows renderer down. A listener attached to a route that is already
     // settling never fires, so a timer backs it up.
@@ -237,13 +276,39 @@ class _WebEmbedFrameState extends State<WebEmbedFrame> {
     _cancelMeasures();
     _stopPaintWatch();
     _controller = null;
+    final retained = _retainedPage;
+    if (retained != null && retained.created) {
+      if (_canRetainPage && retained.drawn && retained.cacheable && !_failed) {
+        _retainedMapPages.park(retained);
+      } else {
+        unawaited(InAppWebViewController.disposeKeepAlive(retained.keepAlive));
+      }
+    }
     super.dispose();
   }
+
+  bool get _canRetainPage =>
+      widget.retainLoadedPage &&
+      (debugCanRetainWebEmbedPagesOverride ?? Platform.isAndroid);
 
   bool _isCurrent(InAppWebViewController controller) =>
       mounted && !_closing && sameWebViewController(controller, _controller);
 
   void _restart({required bool reload}) {
+    final retained = _retainedPage;
+    if (retained != null) {
+      retained.drawn = false;
+      retained.url = widget.url;
+      retained.cacheable = true;
+      if (_failed) {
+        if (retained.created) {
+          unawaited(
+            InAppWebViewController.disposeKeepAlive(retained.keepAlive),
+          );
+        }
+        _retainedPage = _RetainedMapPage(widget.url, retained.language);
+      }
+    }
     _cancelMeasures();
     _stopPaintWatch();
     _paintRevision++;
@@ -284,6 +349,12 @@ class _WebEmbedFrameState extends State<WebEmbedFrame> {
     _cancelMeasures();
     _stopPaintWatch();
     _controller = null;
+    final retained = _retainedPage;
+    if (retained != null && retained.created) {
+      retained.created = false;
+      retained.drawn = false;
+      unawaited(InAppWebViewController.disposeKeepAlive(retained.keepAlive));
+    }
     if (mounted && !_closing) {
       setState(() => _failed = true);
     }
@@ -311,7 +382,7 @@ class _WebEmbedFrameState extends State<WebEmbedFrame> {
       Object? drawn;
       try {
         drawn = await controller.evaluateJavascript(
-          source: _firstPaintScript(requestedAt, _undrawnGrace),
+          source: webEmbedFirstPaintScript(requestedAt, _undrawnGrace),
         );
       } on Object {
         drawn = null;
@@ -386,6 +457,7 @@ class _WebEmbedFrameState extends State<WebEmbedFrame> {
     if (_loading) {
       setState(() => _loading = false);
     }
+    _retainedPage?.drawn = true;
     _scheduleMeasures(controller);
     await _dress(controller);
   }
@@ -443,6 +515,7 @@ class _WebEmbedFrameState extends State<WebEmbedFrame> {
   // ⚠️ NO key on this view. A changing key destroys and recreates the
   // composition surface, which is the documented Windows renderer fault.
   Widget _webView() => InAppWebView(
+        keepAlive: _retainedPage?.keepAlive,
         webViewEnvironment: _environment,
         initialUserScripts: UnmodifiableListView([
           UserScript(
@@ -454,7 +527,9 @@ class _WebEmbedFrameState extends State<WebEmbedFrame> {
             injectionTime: UserScriptInjectionTime.AT_DOCUMENT_START,
           ),
         ]),
-        initialUrlRequest: URLRequest(url: WebUri(widget.url)),
+        initialUrlRequest: _retainedPage?.drawn == true
+            ? null
+            : URLRequest(url: WebUri(widget.url)),
         initialSettings: InAppWebViewSettings(
           transparentBackground: true,
           supportZoom: false,
@@ -467,6 +542,7 @@ class _WebEmbedFrameState extends State<WebEmbedFrame> {
             return;
           }
           _controller = controller;
+          _retainedPage?.created = true;
           _appliedBrightness = null;
           unawaited(_applyColorScheme());
           if (Platform.isWindows) {
@@ -474,6 +550,8 @@ class _WebEmbedFrameState extends State<WebEmbedFrame> {
           }
           if (_loading) {
             _watchFirstPaint(controller);
+          } else {
+            unawaited(_dress(controller));
           }
         },
         onLoadStart: (controller, url) {
@@ -481,6 +559,7 @@ class _WebEmbedFrameState extends State<WebEmbedFrame> {
             return;
           }
           _loadingUrl = url?.toString();
+          _retainedPage?.drawn = false;
           _cancelMeasures();
         },
         onLoadStop: (controller, url) {
@@ -542,6 +621,9 @@ class _WebEmbedFrameState extends State<WebEmbedFrame> {
               _openExternally(uri);
             }
             return NavigationActionPolicy.CANCEL;
+          }
+          if (action.isForMainFrame && uri.toString() != widget.url) {
+            _retainedPage?.cacheable = false;
           }
           // Frames inside the page, redirects and the page's own script go
           // where they like; only the reader's click leaves the embed.
@@ -746,11 +828,12 @@ String _colorSchemeScript(String scheme) => '''
 /// Whether the page asked for at [requestedAt] has drawn something: its own
 /// document (not the one it replaces), past its first contentful paint, or
 /// parsed and still blank after [grace].
-String _firstPaintScript(DateTime requestedAt, Duration grace) {
+@visibleForTesting
+String webEmbedFirstPaintScript(DateTime requestedAt, Duration grace) {
   final asked = requestedAt.millisecondsSinceEpoch;
   return '''
 (function () {
-  if (!/^https?:\$/.test(location.protocol) ||
+  if (!/^(https?|data):\$/.test(location.protocol) ||
       performance.timeOrigin < $asked - 1500) {
     return false;
   }

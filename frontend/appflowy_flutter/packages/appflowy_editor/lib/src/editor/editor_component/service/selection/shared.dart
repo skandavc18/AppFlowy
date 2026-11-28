@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:appflowy_editor/appflowy_editor.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 extension EditorStateSelection on EditorState {
@@ -119,5 +120,103 @@ extension EditorStateSelection on EditorState {
     }
 
     return min.clamp(start, end);
+  }
+}
+
+mixin SelectionDropTarget<T extends StatefulWidget> on State<T> {
+  AppFlowyDropTargetStyle get dropTargetStyle;
+  Node? getNodeInOffset(Offset offset);
+
+  OverlayEntry? _dropTargetEntry;
+
+  @override
+  void dispose() {
+    removeDropTarget();
+    super.dispose();
+  }
+
+  void removeDropTarget() {
+    _dropTargetEntry?.remove();
+    _dropTargetEntry = null;
+  }
+
+  void renderDropTargetForOffset(
+    Offset offset, {
+    DragAreaBuilder? builder,
+    DragTargetNodeInterceptor? interceptor,
+  }) {
+    removeDropTarget();
+    final data = getDropTargetRenderData(offset, interceptor: interceptor);
+    final node = data?.cursorNode;
+    final selectable = node?.selectable;
+    if (node == null || selectable == null) {
+      return;
+    }
+
+    final blockRect = selectable.getBlockRect();
+    final isCloserToStart = listEquals(data?.dropPath, node.path);
+    _dropTargetEntry = OverlayEntry(
+      builder: (context) {
+        if (builder != null) {
+          return builder(
+            context,
+            DragAreaBuilderData(targetNode: node, dragOffset: offset),
+          );
+        }
+        final overlayRenderBox =
+            Overlay.of(context).context.findRenderObject() as RenderBox;
+        final editorRenderBox =
+            selectable.context.findRenderObject() as RenderBox;
+        final editorOffset = editorRenderBox.localToGlobal(
+          Offset.zero,
+          ancestor: overlayRenderBox,
+        );
+        final indicatorTop =
+            (isCloserToStart ? blockRect.top : blockRect.bottom) +
+                editorOffset.dy;
+        return Positioned(
+          top: indicatorTop,
+          left: blockRect.left + editorOffset.dx,
+          child: Container(
+            height: dropTargetStyle.height,
+            width: blockRect.width,
+            margin: dropTargetStyle.margin,
+            constraints: dropTargetStyle.constraints,
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(dropTargetStyle.borderRadius),
+              color: dropTargetStyle.color,
+            ),
+          ),
+        );
+      },
+    );
+    Overlay.of(context).insert(_dropTargetEntry!);
+  }
+
+  DropTargetRenderData? getDropTargetRenderData(
+    Offset offset, {
+    DragTargetNodeInterceptor? interceptor,
+  }) {
+    Node? node = getNodeInOffset(offset);
+    if (node == null) {
+      return null;
+    }
+    if (interceptor != null) {
+      node = interceptor(context, node);
+    }
+    final selectable = node.selectable;
+    if (selectable == null) {
+      return null;
+    }
+    final blockRect = selectable.getBlockRect();
+    final renderBox = selectable.context.findRenderObject() as RenderBox;
+    final globalStart = renderBox.localToGlobal(blockRect.topLeft);
+    final globalEnd = renderBox.localToGlobal(blockRect.bottomLeft);
+    final isCloserToStart = (globalStart - offset).distanceSquared <
+        (globalEnd - offset).distanceSquared;
+    return DropTargetRenderData(
+      dropPath: isCloserToStart ? node.path : node.path.next,
+      cursorNode: node,
+    );
   }
 }

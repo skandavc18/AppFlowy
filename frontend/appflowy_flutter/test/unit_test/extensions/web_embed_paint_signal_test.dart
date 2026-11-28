@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:appflowy/extensions/presentation/web_embed_frame.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -9,6 +12,43 @@ Map<String, String> _event(
     {'name': name, 'frameId': frame, 'loaderId': loader};
 
 void main() {
+  final hasJavaScriptRuntime = Platform.isLinux &&
+      Process.runSync('sh', ['-c', 'command -v gjs']).exitCode == 0;
+  test(
+    'data iframe pages reveal first paint without waiting for the full load',
+    () {
+      final probe = webEmbedFirstPaintScript(
+        DateTime.fromMillisecondsSinceEpoch(100000),
+        const Duration(seconds: 4),
+      ).trim();
+      final result = Process.runSync('gjs', [
+        '-c',
+        '''
+function probe(protocol, origin, state, painted, now) {
+  const location = {protocol};
+  const document = {readyState: state};
+  const performance = {
+    timeOrigin: origin,
+    getEntriesByName: () => painted ? [{}] : [],
+  };
+  const Date = {now: () => now};
+  return $probe
+}
+print(JSON.stringify([
+  probe('data:', 100000, 'interactive', true, 100500),
+  probe('data:', 100000, 'interactive', false, 101000),
+  probe('data:', 100000, 'interactive', false, 104100),
+  probe('about:', 100000, 'complete', true, 104100),
+  probe('https:', 98000, 'complete', true, 104100),
+]));
+''',
+      ]);
+      expect(result.exitCode, 0, reason: '${result.stderr}');
+      expect(jsonDecode('${result.stdout}'), [true, false, true, false, false]);
+    },
+    skip: hasJavaScriptRuntime ? false : 'Requires the host JavaScript runtime',
+  );
+
   test('the main frame painting its document is the signal', () {
     final signal = WebEmbedPaintSignal()..setMainFrame('main');
     expect(signal.painted(_event('init')), isFalse);

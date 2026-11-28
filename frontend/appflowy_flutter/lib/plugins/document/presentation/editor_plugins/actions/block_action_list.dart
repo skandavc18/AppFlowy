@@ -139,27 +139,38 @@ class _BlockActionListState extends State<BlockActionList> {
 
   @override
   Widget build(BuildContext context) {
-    // Identical widget instances skip parent-driven rebuilds. Descendants keep
-    // their own inherited-theme and appearance subscriptions.
-    return _buttonRow ??= Row(
-      mainAxisAlignment: MainAxisAlignment.end,
-      children: [
-        BlockAddButton(
-          blockComponentContext: widget.blockComponentContext,
-          blockComponentState: widget.blockComponentState,
-          editorState: widget.editorState,
-          showSlashMenu: _showSlashMenu,
-        ),
-        const HSpace(2.0),
-        BlockOptionButton(
-          blockComponentContext: widget.blockComponentContext,
-          blockComponentState: widget.blockComponentState,
-          actions: widget.actions,
-          editorState: widget.editorState,
-          blockComponentBuilder: widget.blockComponentBuilder,
-        ),
-        const HSpace(5.0),
-      ],
+    return ValueListenableBuilder(
+      valueListenable: widget.editorState.editableNotifier,
+      builder: (context, editable, _) {
+        // Read-only mobile editors do not mount a selection service.
+        if (!editable) {
+          return const SizedBox(
+            width: BlockActionList.gutterWidth,
+            height: BlockActionList.height,
+          );
+        }
+        // Identical widgets retain their own theme and appearance subscriptions.
+        return _buttonRow ??= Row(
+          mainAxisAlignment: MainAxisAlignment.end,
+          children: [
+            BlockAddButton(
+              blockComponentContext: widget.blockComponentContext,
+              blockComponentState: widget.blockComponentState,
+              editorState: widget.editorState,
+              showSlashMenu: _showSlashMenu,
+            ),
+            const HSpace(2.0),
+            BlockOptionButton(
+              blockComponentContext: widget.blockComponentContext,
+              blockComponentState: widget.blockComponentState,
+              actions: widget.actions,
+              editorState: widget.editorState,
+              blockComponentBuilder: widget.blockComponentBuilder,
+            ),
+            const HSpace(5.0),
+          ],
+        );
+      },
     );
   }
 }

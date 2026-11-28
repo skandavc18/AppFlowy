@@ -93,6 +93,7 @@ void main() {
   setUpChartAppearanceFixtures();
 
   setUp(() async {
+    GoogleMapsPagePool.instance.clear();
     for (final site in webEmbedSites()) {
       ExtensionWebEmbedRegistry.register(_extension, site);
     }
@@ -112,6 +113,7 @@ void main() {
   });
 
   tearDown(() async {
+    GoogleMapsPagePool.instance.clear();
     ExtensionWebEmbedRegistry.unregisterAll(_extension);
     debugCanShowWebEmbedPagesOverride = null;
     GoogleMapsEmbedView.debugPages = null;
@@ -119,7 +121,40 @@ void main() {
     await MapsSettings.instance.setApiKey('');
   });
 
-  testWidgets(
+  _mapTest('reopening a drawn map reuses its page without another API load',
+      (tester) async {
+    await _pump(tester, _embed(_place));
+    final page = _opened.single..post('ready');
+    await tester.pump();
+    page.post('shown');
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(chartAppearanceApp('light', const SizedBox()));
+    await tester.pump();
+    expect(page.disposed, isFalse);
+    await _pump(tester, _embed(_place));
+    expect(_opened, hasLength(1));
+    expect(page.reloads, 0);
+    expect(page.calls('start'), hasLength(1));
+    expect(page.calls('resume'), hasLength(1));
+    page.post('shown');
+    await tester.pumpAndSettle();
+    expect(find.byType(WebEmbedLoadingPlaceholder), findsNothing);
+  });
+
+  _mapTest('a retained map is not reused for another location', (tester) async {
+    await _pump(tester, _embed(_place));
+    final page = _opened.single..post('ready');
+    await tester.pump();
+    page.post('shown');
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(chartAppearanceApp('light', const SizedBox()));
+    await tester.pump();
+    await _pump(tester, _embed(_named));
+    expect(_opened, hasLength(2));
+    expect(page.calls('resume'), isEmpty);
+  });
+
+  _mapTest(
       'with a key, Google draws the map, given the key and the place, and is '
       'shown once drawn', (tester) async {
     await _pump(tester, _embed(_place));
@@ -155,7 +190,7 @@ void main() {
     expect(find.text('Akshaya Hall'), findsOneWidget);
   });
 
-  testWidgets(
+  _mapTest(
       "the app's own controls zoom the map and put it back on the link's view",
       (tester) async {
     await _pump(tester, _embed(_place));
@@ -176,7 +211,7 @@ void main() {
     expect(page.calls('resetView'), hasLength(1));
   });
 
-  testWidgets(
+  _mapTest(
       'a change of appearance restyles the map in place, without loading it '
       'again', (tester) async {
     await _pump(tester, _embed(_place));
@@ -197,7 +232,7 @@ void main() {
     expect(_opened, hasLength(1));
   });
 
-  testWidgets(
+  _mapTest(
       "a refused key draws the app's own map instead, and is not offered "
       'again', (tester) async {
     await _pump(tester, _embed(_place));
@@ -223,7 +258,7 @@ void main() {
     expect(_opened, hasLength(2));
   });
 
-  testWidgets(
+  _mapTest(
       "Google out of reach draws the app's own map for that link, and a "
       'reload asks Google again', (tester) async {
     await _pump(tester, _embed(_place));
@@ -240,8 +275,7 @@ void main() {
     expect(_opened, hasLength(2));
   });
 
-  testWidgets("a map that never draws gives way to the app's own",
-      (tester) async {
+  _mapTest("a map that never draws gives way to the app's own", (tester) async {
     await _pump(tester, _embed(_place));
     _opened.single.post('ready');
     await tester.pump(GoogleMapsWebView.deadline + const Duration(seconds: 1));
@@ -249,7 +283,7 @@ void main() {
     expect(find.byType(GoogleMapsNativeView), findsOneWidget);
   });
 
-  testWidgets('a place Google cannot find says so and can be asked again',
+  _mapTest('a place Google cannot find says so and can be asked again',
       (tester) async {
     await _pump(tester, _embed(_named));
     final page = _opened.single..post('ready');
@@ -270,7 +304,7 @@ void main() {
     expect(page.calls('start'), hasLength(2));
   });
 
-  testWidgets("without a key or a web view, the app's own map", (tester) async {
+  _mapTest("without a key or a web view, the app's own map", (tester) async {
     await MapsSettings.instance.setApiKey('');
     await _pump(tester, _embed(_place));
     expect(find.byType(GoogleMapsNativeView), findsOneWidget);
@@ -282,11 +316,22 @@ void main() {
     expect(_opened, isEmpty);
   });
 
-  testWidgets('the page goes when the map does', (tester) async {
+  _mapTest('the page goes when the map does', (tester) async {
     await _pump(tester, _embed(_place));
     final page = _opened.single;
     await tester.pumpWidget(chartAppearanceApp('light', const SizedBox()));
     await tester.pump();
     expect(page.disposed, isTrue);
+  });
+}
+
+void _mapTest(String description, WidgetTesterCallback body) {
+  testWidgets(description, (tester) async {
+    try {
+      await body(tester);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      GoogleMapsPagePool.instance.clear();
+    }
   });
 }

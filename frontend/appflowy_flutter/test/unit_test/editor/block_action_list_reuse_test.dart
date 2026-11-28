@@ -1,20 +1,23 @@
 import 'dart:async';
 
-import 'package:appflowy/generated/flowy_svgs.g.dart' as flowy;
 import 'package:appflowy/plugins/document/presentation/editor_plugins/actions/block_action_add_button.dart';
 import 'package:appflowy/plugins/document/presentation/editor_plugins/actions/block_action_button.dart';
 import 'package:appflowy/plugins/document/presentation/editor_plugins/actions/block_action_list.dart';
 import 'package:appflowy/plugins/document/presentation/editor_plugins/actions/block_action_option_button.dart';
 import 'package:appflowy/plugins/document/presentation/editor_plugins/actions/drag_to_reorder/draggable_option_button.dart';
+import 'package:appflowy/plugins/document/presentation/editor_plugins/actions/drag_to_reorder/visual_drag_area.dart';
 import 'package:appflowy/plugins/document/presentation/editor_plugins/actions/option/option_actions.dart';
 import 'package:appflowy/shared/paper_theme.dart';
 import 'package:appflowy/shared/premium_theme.dart';
+import 'package:appflowy/shared/workspace_icons.dart';
+import 'package:appflowy/shared/workspace_chrome.dart';
 import 'package:appflowy/workspace/application/settings/appearance/appearance_cubit.dart';
 import 'package:appflowy/workspace/application/settings/appearance/base_appearance.dart';
 import 'package:appflowy/workspace/application/settings/appearance/desktop_appearance.dart';
 import 'package:appflowy/workspace/presentation/widgets/pop_up_action.dart';
 import 'package:appflowy_backend/protobuf/flowy-user/user_setting.pb.dart';
 import 'package:appflowy_editor/appflowy_editor.dart';
+import 'package:appflowy_editor/src/editor/editor_component/service/selection/mobile_selection_service.dart';
 import 'package:appflowy_popover/appflowy_popover.dart';
 import 'package:flowy_infra/theme.dart';
 import 'package:flutter/gestures.dart';
@@ -22,8 +25,174 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:provider/provider.dart';
 
 void main() {
+  testWidgets(
+      'read-only editor gates actions until selection service is enabled',
+      (tester) async {
+    final fixture = _ActionListFixture();
+    final editor = _realEditor();
+    final editable = ValueNotifier(false);
+    try {
+      await _mountRealEditor(
+        tester,
+        fixture,
+        editor,
+        editable,
+        mobile: false,
+      );
+      expect(editor.service.selectionServiceKey.currentState, isNull);
+      expect(find.byType(BlockOptionButton), findsNothing);
+      expect(find.text('First block', findRichText: true), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      editable.value = true;
+      await tester.pumpAndSettle();
+      expect(editor.service.selectionServiceKey.currentState, isNotNull);
+      await tester.tap(find.text('First block', findRichText: true));
+      await tester.pump();
+      expect(find.byType(BlockAddButton).hitTestable(), findsOneWidget);
+      await tester.tap(find.byType(BlockAddButton).hitTestable());
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(OptionAction.addBelow.description));
+      await tester.pumpAndSettle();
+      expect(editor.document.root.children, hasLength(4));
+      expect(tester.takeException(), isNull);
+    } finally {
+      await tester.pumpWidget(const SizedBox.shrink());
+      editor.dispose();
+      editable.dispose();
+      await fixture.dispose();
+    }
+  });
+
+  for (final mobile in [true, false]) {
+    testWidgets(
+        'real ${mobile ? 'mobile' : 'desktop'} editor drag handle reorders blocks',
+        (tester) async {
+      final fixture = _ActionListFixture();
+      final editor = _realEditor();
+      final editable = ValueNotifier(true);
+      TestGesture? mouse;
+      try {
+        await _mountRealEditor(
+          tester,
+          fixture,
+          editor,
+          editable,
+          mobile: mobile,
+        );
+        final first = editor.document.root.children.first;
+        final second = editor.document.root.children[1];
+        mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+        await mouse.addPointer(location: Offset.zero);
+        await mouse.moveTo(first.rect.center);
+        await tester.pump();
+        final rect = second.rect;
+        final target = Offset(rect.left + 70, rect.bottom - 4);
+        expect(
+          editor.selectionService.getDropTargetRenderData(target)?.cursorNode,
+          same(second),
+        );
+        final handle =
+            tester.getCenter(find.byType(BlockOptionButton).hitTestable());
+        await tester.dragFrom(handle, target - handle);
+        await tester.pumpAndSettle();
+        expect(
+          editor.document.root.children
+              .map((node) => node.delta?.toPlainText())
+              .toList(),
+          ['Second block', 'First block', 'Third block'],
+        );
+        expect(find.byType(VisualDragArea), findsNothing);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await mouse?.removePointer();
+        await tester.pumpWidget(const SizedBox.shrink());
+        editor.dispose();
+        editable.dispose();
+        await fixture.dispose();
+      }
+    });
+  }
+
+  for (final selectedActions in [false, true]) {
+    testWidgets(
+        'block actions keep selection visibility only when enabled: $selectedActions',
+        (tester) async {
+      final fixture = _ActionListFixture();
+      fixture.editorState.editorStyle =
+          fixture.editorState.editorStyle.copyWith(
+        showBlockActionsOnSelection: selectedActions,
+      );
+      final node = fixture.editorState.document.root.children.first;
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await fixture.dispose();
+      });
+      await tester.pumpWidget(
+        BlocProvider<AppearanceSettingsCubit>.value(
+          value: fixture.appearanceCubit,
+          child: MaterialApp(
+            theme: _themeData(paper: true),
+            home: Scaffold(
+              body: Provider<EditorState>.value(
+                value: fixture.editorState,
+                child: Builder(
+                  builder: (context) => BlockComponentActionWrapper(
+                    node: node,
+                    child: const SizedBox(
+                      width: 300,
+                      height: 50,
+                      child: Text('Editable block'),
+                    ),
+                    actionBuilder: (_, state) => SizedBox(
+                      width: BlockActionList.gutterWidth,
+                      child: BlockActionList(
+                        blockComponentContext:
+                            BlockComponentContext(context, node),
+                        blockComponentState: state,
+                        editorState: fixture.editorState,
+                        actions: fixture.actions,
+                        blockComponentBuilder: fixture.builders,
+                        showSlashMenu: () {},
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      fixture.editorState.selection =
+          Selection.collapsed(Position(path: node.path));
+      await tester.pump();
+      expect(
+        find.byType(BlockAddButton).hitTestable(),
+        selectedActions ? findsOneWidget : findsNothing,
+      );
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(700, 500));
+      await mouse
+          .moveTo(tester.getCenter(find.byType(BlockComponentActionWrapper)));
+      await tester.pump();
+      expect(find.byType(BlockOptionButton).hitTestable(), findsOneWidget);
+      await mouse.moveTo(const Offset(700, 500));
+      await tester.pump();
+      expect(
+        find.byType(BlockOptionButton).hitTestable(),
+        selectedActions ? findsOneWidget : findsNothing,
+      );
+      await mouse.removePointer();
+      fixture.editorState.selection = null;
+      await tester.pump();
+      expect(find.byType(BlockAddButton).hitTestable(), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets(
     'hover-like rebuilds reuse mounted widgets and call the latest callback',
     (tester) async {
@@ -227,10 +396,10 @@ void main() {
           same(optionButton),
         );
         final icons = tester
-            .widgetList<flowy.FlowySvg>(
+            .widgetList<WorkspaceGlyph>(
               find.descendant(
                 of: find.byType(BlockActionList),
-                matching: find.byType(flowy.FlowySvg),
+                matching: find.byType(WorkspaceGlyph),
               ),
             )
             .toList();
@@ -248,7 +417,9 @@ void main() {
         );
         expect(
           (hoverSurface.decoration! as BoxDecoration).color,
-          theme.colorScheme.onSurface.withValues(alpha: 0.16),
+          WorkspaceChrome.hoverColor(
+            tester.element(find.byType(BlockAddButton)),
+          ),
         );
         expect(
           _addPopover(tester).backgroundColor,
@@ -313,6 +484,89 @@ void main() {
     }
     expect(tester.takeException(), isNull);
   });
+}
+
+EditorState _realEditor() => EditorState(
+      document: Document(
+        root: pageNode(
+          children: [
+            paragraphNode(text: 'First block'),
+            paragraphNode(text: 'Second block'),
+            paragraphNode(text: 'Third block'),
+          ],
+        ),
+      ),
+    )
+      ..disableSealTimer = true
+      ..editorStyle = const EditorStyle.mobile(
+        padding: EdgeInsets.all(70),
+        showBlockActionsOnSelection: true,
+      );
+
+Future<void> _mountRealEditor(
+  WidgetTester tester,
+  _ActionListFixture fixture,
+  EditorState editor,
+  ValueNotifier<bool> editable, {
+  bool mobile = true,
+}) async {
+  final paragraph = ParagraphBlockComponentBuilder()..showActions = (_) => true;
+  final builders = <String, BlockComponentBuilder>{
+    ...standardBlockComponentBuilderMap,
+    ParagraphBlockKeys.type: paragraph,
+  };
+  final scrollController = EditorScrollController(editorState: editor);
+  addTearDown(scrollController.dispose);
+  paragraph.actionBuilder = (context, state) => SizedBox(
+        width: BlockActionList.gutterWidth,
+        child: BlockActionList(
+          blockComponentContext: context,
+          blockComponentState: state,
+          editorState: editor,
+          actions: fixture.actions,
+          showSlashMenu: () {},
+          blockComponentBuilder: builders,
+        ),
+      );
+  await tester.pumpWidget(
+    BlocProvider<AppearanceSettingsCubit>.value(
+      value: fixture.appearanceCubit,
+      child: MaterialApp(
+        theme: _themeData(paper: true),
+        home: Scaffold(
+          body: ValueListenableBuilder(
+            valueListenable: editable,
+            builder: (_, enabled, __) {
+              final child = AppFlowyEditor(
+                editorState: editor,
+                editable: enabled,
+                disableSelectionService: !enabled || mobile,
+                disableKeyboardService: !enabled,
+                editorScrollController: scrollController,
+                blockComponentBuilders: builders,
+                editorStyle: editor.editorStyle,
+              );
+              if (!enabled || !mobile) return child;
+              // universal_platform uses the host OS, so mount the real mobile service directly.
+              return MultiProvider(
+                providers: [
+                  Provider<EditorState>.value(value: editor),
+                  Provider<EditorScrollController>.value(
+                    value: scrollController,
+                  ),
+                ],
+                child: MobileSelectionServiceWidget(
+                  key: editor.service.selectionServiceKey,
+                  child: child,
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
 }
 
 enum _ChangedInput {

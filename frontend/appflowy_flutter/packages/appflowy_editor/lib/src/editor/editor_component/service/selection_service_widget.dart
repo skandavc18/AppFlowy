@@ -61,6 +61,8 @@ class _SelectionServiceWidgetState extends State<SelectionServiceWidget>
       selectionColor: widget.selectionColor,
       showMagnifier: widget.showMagnifier,
       magnifierSize: editorState.editorStyle.magnifierSize,
+      dropTargetStyle:
+          widget.dropTargetStyle ?? const AppFlowyDropTargetStyle(),
       child: widget.child,
     );
   }

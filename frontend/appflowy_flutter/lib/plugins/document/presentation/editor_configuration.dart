@@ -263,7 +263,7 @@ void _customBlockOptionActions(
     final builder = entry.value;
     final actions = _buildOptionActions(context, entry.key);
 
-    if (UniversalPlatform.isDesktop) {
+    if (UniversalPlatform.isDesktop || UniversalPlatform.isAndroid) {
       builder.showActions = (node) {
         final parentTableNode = node.parentTableNode;
         // disable the option action button in table cell to avoid the misalignment issue

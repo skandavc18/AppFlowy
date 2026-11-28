@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:appflowy/plugins/database/application/calculations/calculations_service.dart';
 import 'package:appflowy/plugins/database/application/cell/cell_controller.dart';
 import 'package:appflowy/plugins/database/domain/cell_service.dart';
@@ -5,6 +7,9 @@ import 'package:appflowy/plugins/database/domain/field_service.dart';
 import 'package:appflowy/plugins/database/grid/presentation/mobile_grid_page.dart';
 import 'package:appflowy/plugins/database/grid/presentation/widgets/calculations/calculate_cell.dart';
 import 'package:appflowy/plugins/database/grid/presentation/widgets/header/mobile_field_button.dart';
+import 'package:appflowy/plugins/document/presentation/editor_plugins/image/image_util.dart';
+import 'package:appflowy/shared/af_image.dart';
+import 'package:appflowy/shared/workspace_file_path.dart';
 import 'package:appflowy/workspace/application/settings/appearance/base_appearance.dart';
 import 'package:appflowy/workspace/application/settings/appearance/desktop_appearance.dart';
 import 'package:appflowy_backend/protobuf/flowy-database2/protobuf.dart';
@@ -17,6 +22,54 @@ import '../bloc_test/grid_test/util.dart';
 void main() {
   late AppFlowyGridTest backend;
   setUpAll(() async => backend = await AppFlowyGridTest.ensureInitialized());
+
+  testWidgets(
+      'real startup storage resolves a synced image from another device',
+      (tester) async {
+    late Directory temporary;
+    String? saved;
+    await tester.runAsync(() async {
+      temporary = await Directory.systemTemp.createTemp('startup_image');
+      final original = await File('linux/packaging/assets/logo.png')
+          .copy('${temporary.path}/photo.png');
+      saved = await saveImageToLocalStorage(original.path);
+    });
+    addTearDown(() => temporary.delete(recursive: true));
+    expect(saved, isNotNull);
+    final local = File(saved!);
+    addTearDown(local.delete);
+    final source =
+        'file:///another-device/AppFlowy/images/${local.uri.pathSegments.last}';
+    expect(resolveWorkspaceFilePath(source), local.path);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: AFImage(
+            url: source,
+            uploadType: FileUploadTypePB.LocalFile,
+            width: 40,
+            height: 40,
+            errorBuilder: (_, __, ___) => const Text('missing synced image'),
+          ),
+        ),
+      ),
+    );
+    for (var attempt = 0; attempt < 30; attempt++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 15)),
+      );
+      await tester.pump();
+      final painted = find.byType(RawImage).evaluate();
+      if (painted.isNotEmpty &&
+          tester.widget<RawImage>(find.byType(RawImage)).image != null) {
+        break;
+      }
+    }
+    expect(find.text('missing synced image'), findsNothing);
+    expect(tester.widget<RawImage>(find.byType(RawImage)).image, isNotNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
       'mobile table footer shows live aggregates aligned with its columns',

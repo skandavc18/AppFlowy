@@ -43,6 +43,7 @@ class MobileSelectionServiceWidget extends StatefulWidget {
     this.selectionColor = const Color.fromARGB(53, 111, 201, 231),
     this.showMagnifier = true,
     this.magnifierSize = const Size(72, 48),
+    this.dropTargetStyle = const AppFlowyDropTargetStyle(),
     required this.child,
   });
 
@@ -56,6 +57,7 @@ class MobileSelectionServiceWidget extends StatefulWidget {
   final bool showMagnifier;
 
   final Size magnifierSize;
+  final AppFlowyDropTargetStyle dropTargetStyle;
 
   @override
   State<MobileSelectionServiceWidget> createState() =>
@@ -64,7 +66,9 @@ class MobileSelectionServiceWidget extends StatefulWidget {
 
 class _MobileSelectionServiceWidgetState
     extends State<MobileSelectionServiceWidget>
-    with WidgetsBindingObserver
+    with
+        WidgetsBindingObserver,
+        SelectionDropTarget<MobileSelectionServiceWidget>
     implements AppFlowySelectionService {
   @override
   final List<Rect> selectionRects = [];
@@ -77,6 +81,9 @@ class _MobileSelectionServiceWidgetState
 
   final List<SelectionGestureInterceptor> _interceptors = [];
   final ValueNotifier<Offset?> _lastPanOffset = ValueNotifier(null);
+
+  @override
+  AppFlowyDropTargetStyle get dropTargetStyle => widget.dropTargetStyle;
 
   // the selection from editorState will be updated directly, but the cursor
   // or selection area depends on the layout of the text, so we need to update
@@ -874,25 +881,4 @@ class _MobileSelectionServiceWidgetState
     }
     return false;
   }
-
-  @override
-  void removeDropTarget() {
-    // Do nothing on mobile
-  }
-
-  @override
-  void renderDropTargetForOffset(
-    Offset offset, {
-    DragAreaBuilder? builder,
-    DragTargetNodeInterceptor? interceptor,
-  }) {
-    // Do nothing on mobile
-  }
-
-  @override
-  DropTargetRenderData? getDropTargetRenderData(
-    Offset offset, {
-    DragTargetNodeInterceptor? interceptor,
-  }) =>
-      null;
 }

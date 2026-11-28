@@ -28,6 +28,7 @@ class EditorStyle {
     this.mobileDragHandleLeftExtend,
     this.mobileDragHandleHeightExtend,
     this.autoDismissCollapsedHandleDuration = const Duration(seconds: 3),
+    this.showBlockActionsOnSelection = false,
   });
 
   // The padding of the editor.
@@ -105,6 +106,9 @@ class EditorStyle {
 
   final double textScaleFactor;
 
+  /// Keep the selected block's actions visible on devices without hover.
+  final bool showBlockActionsOnSelection;
+
   const EditorStyle.desktop({
     EdgeInsets? padding,
     Color? cursorColor,
@@ -116,6 +120,7 @@ class EditorStyle {
     this.cursorWidth = 2.0,
     this.textScaleFactor = 1.0,
     this.maxWidth,
+    this.showBlockActionsOnSelection = false,
   })  : padding = padding ?? const EdgeInsets.symmetric(horizontal: 100),
         cursorColor = cursorColor ?? const Color(0xFF00BCF0),
         selectionColor =
@@ -158,6 +163,7 @@ class EditorStyle {
     this.mobileDragHandleLeftExtend,
     this.mobileDragHandleHeightExtend,
     this.autoDismissCollapsedHandleDuration = const Duration(seconds: 3),
+    this.showBlockActionsOnSelection = false,
   })  : padding = padding ?? const EdgeInsets.symmetric(horizontal: 20),
         cursorColor = cursorColor ?? const Color(0xFF00BCF0),
         dragHandleColor = dragHandleColor ?? const Color(0xFF00BCF0),
@@ -191,6 +197,7 @@ class EditorStyle {
     double? mobileDragHandleLeftExtend,
     double? mobileDragHandleHeightExtend,
     Duration? autoDismissCollapsedHandleDuration,
+    bool? showBlockActionsOnSelection,
   }) {
     return EditorStyle(
       padding: padding ?? this.padding,
@@ -223,6 +230,8 @@ class EditorStyle {
           mobileDragHandleHeightExtend ?? this.mobileDragHandleHeightExtend,
       autoDismissCollapsedHandleDuration: autoDismissCollapsedHandleDuration ??
           this.autoDismissCollapsedHandleDuration,
+      showBlockActionsOnSelection:
+          showBlockActionsOnSelection ?? this.showBlockActionsOnSelection,
     );
   }
 }

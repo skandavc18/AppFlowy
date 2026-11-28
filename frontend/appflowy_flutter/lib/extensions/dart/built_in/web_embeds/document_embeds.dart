@@ -464,6 +464,10 @@ class GoogleMapsEmbeds extends FramedWebEmbedProvider {
   @override
   String? browserUrlFor(WebEmbedLink link) => link.url;
 
+  @override
+  bool retainLoadedPageFor(WebEmbedLink link) =>
+      link.embedUrl != null && !link.showsWholePage;
+
   /// What a short link has arrived at, looking through Google's consent page
   /// to the address it continues to.
   WebEmbedLink? _landing(Uri uri) {
@@ -486,6 +490,8 @@ String googleMapsFramePage(String embedUrl) {
   const attribute = HtmlEscape(HtmlEscapeMode.attribute);
   final html = '<!doctype html><html><head><meta charset="utf-8">'
       '<meta name="viewport" content="width=device-width, initial-scale=1">'
+      '<link rel="preconnect" href="https://www.google.com">'
+      '<link rel="preconnect" href="https://maps.gstatic.com">'
       '<style>html,body{margin:0;width:100%;height:100%;overflow:hidden}'
       'iframe{display:block;border:0;width:100%;height:100%}</style>'
       '</head><body><iframe src="${attribute.convert(embedUrl)}" '

@@ -28,6 +28,8 @@ const googleMapsPageHtml = '''<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Google Maps</title>
+<link rel="preconnect" href="https://maps.googleapis.com">
+<link rel="preconnect" href="https://maps.gstatic.com">
 <style>
   html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
   #map { position: absolute; inset: 0; }
@@ -59,10 +61,12 @@ const googleMapsPageHtml = '''<!doctype html>
   let path = null;
   let drawn = [];
   let failed = false;
+  let failure = null;
 
   const fail = (type, reason) => {
     if (failed) return;
     failed = true;
+    failure = { type, reason };
     post(type, reason);
   };
 
@@ -126,6 +130,28 @@ const googleMapsPageHtml = '''<!doctype html>
         map.setOptions({ styles: look.styles });
         draw();
       }
+    },
+
+    resume(next) {
+      if (failure) {
+        post(failure.type, failure.reason);
+        return;
+      }
+      if (!map || !config) {
+        window.appflowyMap.start(next);
+        return;
+      }
+      config.look = next.look;
+      map.setOptions({ styles: next.look.styles });
+      google.maps.event.trigger(map, 'resize');
+      draw();
+      frame();
+      requestAnimationFrame(() => requestAnimationFrame(() => post('shown')));
+    },
+
+    park() {
+      for (const item of drawn) item.setMap(null);
+      drawn = [];
     },
 
     // The app draws its own zoom and reset controls over the map, in its own
@@ -400,6 +426,11 @@ Map<String, Object?> googleMapsPageLook(MapPalette palette) {
 /// The script that hands the page what to show.
 String googleMapsStartScript(Map<String, Object?> config) =>
     'window.appflowyMap && window.appflowyMap.start(${jsonEncode(config)});';
+
+String googleMapsResumeScript(Map<String, Object?> config) =>
+    'window.appflowyMap && window.appflowyMap.resume(${jsonEncode(config)});';
+
+const googleMapsParkScript = 'window.appflowyMap && window.appflowyMap.park();';
 
 /// The script that restyles a map that is already showing.
 String googleMapsLookScript(Map<String, Object?> look) =>

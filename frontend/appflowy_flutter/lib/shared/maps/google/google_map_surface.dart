@@ -8,7 +8,6 @@ import 'package:appflowy/shared/maps/map_marker.dart';
 import 'package:appflowy/shared/maps/map_style.dart';
 import 'package:appflowy/shared/maps/map_tile_provider.dart';
 import 'package:appflowy_linux_webview/appflowy_linux_webview.dart';
-import 'package:collection/collection.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
@@ -140,7 +139,7 @@ class GoogleMapSurface extends StatefulWidget {
     _checked = null;
     _supported = null;
     _checking = null;
-    _SurfacePool.instance.clear();
+    GoogleMapsPagePool.instance.clear();
   }
 
   @override
@@ -153,7 +152,7 @@ class _GoogleMapSurfaceState extends State<GoogleMapSurface> {
   // Two-finger pans move the map through [_onPanZoomUpdate], never the page.
   static Offset _keepPan(Offset _) => Offset.zero;
 
-  _SurfacePage? _page;
+  GoogleMapsPageSession? _page;
   StreamSubscription<String>? _messages;
   Timer? _deadline;
   MapPalette? _palette;
@@ -245,7 +244,10 @@ class _GoogleMapSurfaceState extends State<GoogleMapSurface> {
     _page = null;
     if (page != null) {
       if (!_failed && page.hasMap) {
-        _SurfacePool.instance.park(page);
+        GoogleMapsPagePool.instance.park(
+          page,
+          script: googleMapSurfaceCall('park'),
+        );
       } else {
         unawaited(page.page.dispose());
       }
@@ -257,7 +259,11 @@ class _GoogleMapSurfaceState extends State<GoogleMapSurface> {
 
   void _open() {
     final pages = GoogleMapSurface._pages;
-    final pooled = _SurfacePool.instance.take(widget.apiKey, pages);
+    final pooled = GoogleMapsPagePool.instance.take(
+      widget.apiKey,
+      pages,
+      language: _language,
+    );
     if (pooled != null) {
       // Google's map is already loaded in it; showing something else there
       // costs nothing against the key's daily quota.
@@ -279,7 +285,13 @@ class _GoogleMapSurfaceState extends State<GoogleMapSurface> {
       }
       setState(
         () => _attach(
-          _SurfacePage(page, apiKey: widget.apiKey, pages: pages),
+          GoogleMapsPageSession(
+            page,
+            apiKey: widget.apiKey,
+            pages: pages,
+            url: url,
+            language: _language,
+          ),
         ),
       );
     } on Object catch (error) {
@@ -287,7 +299,7 @@ class _GoogleMapSurfaceState extends State<GoogleMapSurface> {
     }
   }
 
-  void _attach(_SurfacePage page) {
+  void _attach(GoogleMapsPageSession page) {
     _page = page;
     _messages = page.page.messages.listen(_onMessage);
     _deadline?.cancel();
@@ -547,63 +559,5 @@ class _GoogleMapSurfaceState extends State<GoogleMapSurface> {
           ),
       ],
     );
-  }
-}
-
-/// A page and what has been drawn in it.
-class _SurfacePage {
-  _SurfacePage(this.page, {required this.apiKey, required this.pages});
-
-  final GoogleMapsPage page;
-  final String apiKey;
-  final GoogleMapsPages pages;
-
-  /// Whether Google's map has drawn in it, so it can show something else
-  /// without loading again.
-  bool hasMap = false;
-}
-
-/// Pages with Google's map already loaded, kept a while for the next map.
-///
-/// A Maps Demo Key allows a hundred map loads a day and every new page is a
-/// load, so switching between a table's views or reopening a document would
-/// spend them within the hour. A page put aside is shown again instead.
-class _SurfacePool {
-  _SurfacePool._();
-
-  static final _SurfacePool instance = _SurfacePool._();
-
-  static const _capacity = 2;
-  static const _keepFor = Duration(minutes: 3);
-
-  final Map<_SurfacePage, Timer> _idle = {};
-
-  _SurfacePage? take(String apiKey, GoogleMapsPages pages) {
-    final found = _idle.keys.firstWhereOrNull(
-      (page) => page.apiKey == apiKey && identical(page.pages, pages),
-    );
-    if (found != null) {
-      _idle.remove(found)?.cancel();
-    }
-    return found;
-  }
-
-  void park(_SurfacePage page) {
-    unawaited(page.page.run(googleMapSurfaceCall('park')));
-    _idle[page] = Timer(_keepFor, () => _drop(page));
-    while (_idle.length > _capacity) {
-      _drop(_idle.keys.first);
-    }
-  }
-
-  void _drop(_SurfacePage page) {
-    _idle.remove(page)?.cancel();
-    unawaited(page.page.dispose());
-  }
-
-  void clear() {
-    for (final page in _idle.keys.toList()) {
-      _drop(page);
-    }
   }
 }

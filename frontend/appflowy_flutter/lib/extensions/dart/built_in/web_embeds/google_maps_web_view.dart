@@ -167,6 +167,8 @@ class GoogleMapsWebView extends StatefulWidget {
 
 class _GoogleMapsWebViewState extends State<GoogleMapsWebView> {
   GoogleMapsPage? _page;
+  GoogleMapsPageSession? _session;
+  int _opening = 0;
   Uri? _url;
   StreamSubscription<String>? _messages;
   Timer? _deadline;
@@ -184,12 +186,7 @@ class _GoogleMapsWebViewState extends State<GoogleMapsWebView> {
   bool _unplaced = false;
   bool _failed = false;
   bool _closed = false;
-
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_open());
-  }
+  bool _opened = false;
 
   @override
   void didChangeDependencies() {
@@ -202,6 +199,10 @@ class _GoogleMapsWebViewState extends State<GoogleMapsWebView> {
       return;
     }
     _look = encoded;
+    if (!_opened) {
+      _opened = true;
+      unawaited(_open());
+    }
     // A change of appearance restyles the map in place: loading it again
     // would count against the key's daily quota.
     if (_started) {
@@ -214,7 +215,9 @@ class _GoogleMapsWebViewState extends State<GoogleMapsWebView> {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.link != widget.link ||
         oldWidget.apiKey != widget.apiKey ||
-        oldWidget.options.reloadToken != widget.options.reloadToken) {
+        !identical(oldWidget.pages, widget.pages)) {
+      _replacePage();
+    } else if (oldWidget.options.reloadToken != widget.options.reloadToken) {
       _reload();
     }
   }
@@ -224,29 +227,93 @@ class _GoogleMapsWebViewState extends State<GoogleMapsWebView> {
     _closed = true;
     _deadline?.cancel();
     unawaited(_messages?.cancel());
-    final page = _page;
-    _page = null;
-    if (page != null) {
-      unawaited(page.dispose());
-    }
+    _releasePage();
     super.dispose();
   }
 
   Future<void> _open() async {
+    final opening = ++_opening;
+    final pages = widget.pages;
+    final key = widget.apiKey;
+    final content = widget.link.url;
+    final pooled = GoogleMapsPagePool.instance.take(
+      key,
+      pages,
+      language: _language,
+      contentKey: content,
+    );
+    if (pooled != null) {
+      setState(() => _attach(pooled));
+      _started = true;
+      unawaited(pooled.page.run(googleMapsResumeScript(_config())));
+      return;
+    }
     try {
-      final url = await widget.pages.address();
-      final page = await widget.pages.open(url);
-      if (!mounted || _closed) {
+      final url = await pages.address();
+      final page = await pages.open(url);
+      if (!mounted || _closed || opening != _opening) {
         await page.dispose();
         return;
       }
-      _url = url;
-      _messages = page.messages.listen(_onMessage);
-      setState(() => _page = page);
-      _armDeadline();
+      setState(
+        () => _attach(
+          GoogleMapsPageSession(
+            page,
+            apiKey: key,
+            pages: pages,
+            url: url,
+            language: _language,
+            contentKey: content,
+          ),
+        ),
+      );
     } on Object catch (error) {
-      _fail(GoogleMapsFailure('$error', refused: false));
+      if (opening == _opening) {
+        _fail(GoogleMapsFailure('$error', refused: false));
+      }
     }
+  }
+
+  void _attach(GoogleMapsPageSession session) {
+    _session = session;
+    _page = session.page;
+    _url = session.url;
+    _messages = session.page.messages.listen((message) {
+      if (identical(session, _session)) _onMessage(message);
+    });
+    _armDeadline();
+  }
+
+  void _releasePage() {
+    final session = _session;
+    _session = null;
+    _page = null;
+    _url = null;
+    if (session == null) return;
+    if (!_failed && session.hasMap) {
+      GoogleMapsPagePool.instance.park(
+        session,
+        script: googleMapsParkScript,
+      );
+    } else {
+      unawaited(session.page.dispose());
+    }
+  }
+
+  void _replacePage() {
+    _opening++;
+    _deadline?.cancel();
+    unawaited(_messages?.cancel());
+    _messages = null;
+    _releasePage();
+    _started = false;
+    _failed = false;
+    setState(() {
+      _shown = false;
+      _covered = true;
+      _unplaced = false;
+    });
+    unawaited(_open());
   }
 
   void _reload() {
@@ -254,6 +321,7 @@ class _GoogleMapsWebViewState extends State<GoogleMapsWebView> {
     final url = _url;
     _started = false;
     _failed = false;
+    _session?.hasMap = false;
     if (page == null || url == null) {
       // Still opening: the page asks for what to show once it has loaded.
       return;
@@ -304,8 +372,10 @@ class _GoogleMapsWebViewState extends State<GoogleMapsWebView> {
       case 'ready':
         // Also after the web process restarted and loaded the page again.
         _started = true;
+        _session?.hasMap = false;
         unawaited(_page?.run(googleMapsStartScript(_config())));
       case 'shown':
+        _session?.hasMap = true;
         _deadline?.cancel();
         if (!_shown) {
           setState(() => _shown = true);

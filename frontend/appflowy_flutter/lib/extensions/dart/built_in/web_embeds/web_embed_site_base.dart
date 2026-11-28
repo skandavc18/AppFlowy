@@ -21,6 +21,8 @@ abstract class FramedWebEmbedProvider extends WebEmbedProvider {
   /// opens the frame's own address.
   String? browserUrlFor(WebEmbedLink link) => null;
 
+  bool retainLoadedPageFor(WebEmbedLink link) => false;
+
   /// How the page is dressed. A whole page gets the phone layout, which reads
   /// far better than a desktop layout squeezed into a document column.
   WebEmbedPageStyle styleFor(WebEmbedLink link) => isWebEmbedFullPage(link)
@@ -42,6 +44,7 @@ abstract class FramedWebEmbedProvider extends WebEmbedProvider {
         style: styleFor(link),
         options: options,
         placeholder: WebEmbedLoadingPlaceholder(link: link),
+        retainLoadedPage: retainLoadedPageFor(link),
       );
 }
 

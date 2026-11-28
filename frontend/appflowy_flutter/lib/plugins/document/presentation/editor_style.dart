@@ -213,6 +213,7 @@ class EditorStyleCustomizer {
 
     return EditorStyle.mobile(
       padding: padding,
+      showBlockActionsOnSelection: UniversalPlatform.isAndroid,
       defaultTextDirection: defaultTextDirection,
       textStyleConfiguration: TextStyleConfiguration(
         lineHeight: lineHeight,

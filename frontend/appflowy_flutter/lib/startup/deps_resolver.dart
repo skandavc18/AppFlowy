@@ -80,7 +80,7 @@ void _resolveCommonService(
 ) async {
   getIt.registerFactory<FilePickerService>(() => FilePicker());
 
-  getIt.registerFactory<ApplicationDataStorage>(
+  getIt.registerLazySingleton<ApplicationDataStorage>(
     () => mode.isTest ? MockApplicationDataStorage() : ApplicationDataStorage(),
   );
 

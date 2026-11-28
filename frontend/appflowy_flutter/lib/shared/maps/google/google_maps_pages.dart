@@ -55,6 +55,96 @@ abstract class GoogleMapsPage {
   Future<void> dispose();
 }
 
+class GoogleMapsPageSession {
+  GoogleMapsPageSession(
+    this.page, {
+    required this.apiKey,
+    required this.pages,
+    required this.url,
+    this.language,
+    this.contentKey,
+  });
+
+  final GoogleMapsPage page;
+  final String apiKey;
+  final GoogleMapsPages pages;
+  final Uri url;
+  final String? language;
+  final String? contentKey;
+  bool hasMap = false;
+}
+
+/// Loaded maps retained briefly for reopening, without another API load.
+class GoogleMapsPagePool {
+  GoogleMapsPagePool._();
+
+  static final GoogleMapsPagePool instance = GoogleMapsPagePool._();
+  final _idle = GoogleMapsIdlePages<GoogleMapsPageSession>(
+    dispose: (session) => session.page.dispose(),
+  );
+
+  GoogleMapsPageSession? take(
+    String apiKey,
+    GoogleMapsPages pages, {
+    String? language,
+    String? contentKey,
+  }) {
+    return _idle.take(
+      (session) =>
+          session.apiKey == apiKey &&
+          identical(session.pages, pages) &&
+          session.language == language &&
+          session.contentKey == contentKey,
+    );
+  }
+
+  void park(GoogleMapsPageSession session, {required String script}) {
+    unawaited(session.page.run(script));
+    _idle.park(session);
+  }
+
+  void clear() => _idle.clear();
+}
+
+/// The same bounded lifetime for retained Linux pages and native map views.
+class GoogleMapsIdlePages<T> {
+  GoogleMapsIdlePages({required this.dispose});
+
+  static const _capacity = 2;
+  static const _keepFor = Duration(minutes: 3);
+  final Future<void> Function(T page) dispose;
+  final Map<T, Timer> _idle = {};
+
+  T? take(bool Function(T page) matches) {
+    for (final page in _idle.keys.toList()) {
+      if (matches(page)) {
+        _idle.remove(page)?.cancel();
+        return page;
+      }
+    }
+    return null;
+  }
+
+  void park(T page) {
+    _idle[page]?.cancel();
+    _idle[page] = Timer(_keepFor, () => _drop(page));
+    while (_idle.length > _capacity) {
+      _drop(_idle.keys.first);
+    }
+  }
+
+  void _drop(T page) {
+    _idle.remove(page)?.cancel();
+    unawaited(dispose(page));
+  }
+
+  void clear() {
+    for (final page in _idle.keys.toList()) {
+      _drop(page);
+    }
+  }
+}
+
 /// Where Google's maps are drawn: the page's address and the view that shows
 /// it.
 @immutable

@@ -91,6 +91,11 @@ Synced local images resolve against the receiving device's data folder,
 including paths originally written on another operating system. Open image
 blocks, galleries, and image previews reload when their synced files arrive
 or change; no page reopen is required.
+The storage service is shared with startup so these synchronous readers see
+the actual receiving data folder, including when a stored path falls back.
+On Android, document add/drag controls are available for the selected or
+hovered block, with the same block actions and drag targets as desktop.
+Read-only previews retain the gutter without mounting editing controls.
 
 ### Background workflows on Linux
 
@@ -170,6 +175,15 @@ asleep), and otherwise raises their open-file limit. An EGL vendor chosen with
 `__EGL_VENDOR_LIBRARY_FILENAMES` or `__EGL_VENDOR_LIBRARY_DIRS` is kept.
 
 ### Google Maps
+
+Map embeds can reveal their first painted frame before all iframe resources
+finish loading. Android and Linux retain up to two idle Google map views for
+three minutes, so reopening the same map reuses its loaded page instead of
+requesting the API again. Android keeps the native webview and its current map
+state; Linux retains the Maps JavaScript API page. Different links and languages
+do not share a view, and Refresh still requests a fresh load. The cache is
+in-memory, not an offline tile download; ordinary browser caching still follows
+Google's HTTP cache rules.
 
 With a Google Maps key in Settings > Maps (a Maps Demo Key is enough), maps and
 place searches use Google. On every platform, searches ask Places API (New) and

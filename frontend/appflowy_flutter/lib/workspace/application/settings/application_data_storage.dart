@@ -79,8 +79,6 @@ class ApplicationDataStorage {
     } else {
       path = response;
     }
-    _cachePath = path;
-
     // if the path is not exists means the path is invalid, so we should clear the kv store
     if (!Directory(path).existsSync()) {
       await getIt<KeyValueStorage>().clear();
@@ -88,6 +86,7 @@ class ApplicationDataStorage {
       path = directory.path;
     }
 
+    _cachePath = path;
     return path;
   }
 }

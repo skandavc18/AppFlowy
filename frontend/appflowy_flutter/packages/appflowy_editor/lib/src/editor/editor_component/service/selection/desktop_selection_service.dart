@@ -29,7 +29,9 @@ class DesktopSelectionServiceWidget extends StatefulWidget {
 
 class _DesktopSelectionServiceWidgetState
     extends State<DesktopSelectionServiceWidget>
-    with WidgetsBindingObserver
+    with
+        WidgetsBindingObserver,
+        SelectionDropTarget<DesktopSelectionServiceWidget>
     implements AppFlowySelectionService {
   @override
   List<Rect> get selectionRects => editorState.selectionRects();
@@ -51,7 +53,8 @@ class _DesktopSelectionServiceWidgetState
 
   Position? _panStartPosition;
 
-  OverlayEntry? _dropTargetEntry;
+  @override
+  AppFlowyDropTargetStyle get dropTargetStyle => widget.dropTargetStyle;
 
   late EditorState editorState = Provider.of<EditorState>(
     context,
@@ -86,7 +89,6 @@ class _DesktopSelectionServiceWidgetState
     WidgetsBinding.instance.removeObserver(this);
     editorState.selectionNotifier.removeListener(_updateSelection);
     currentSelection.dispose();
-    removeDropTarget();
     super.dispose();
   }
 
@@ -419,134 +421,5 @@ class _DesktopSelectionServiceWidgetState
   @override
   void unregisterGestureInterceptor(String key) {
     _interceptors.removeWhere((element) => element.key == key);
-  }
-
-  @override
-  void removeDropTarget() {
-    _dropTargetEntry?.remove();
-    _dropTargetEntry = null;
-  }
-
-  @override
-  void renderDropTargetForOffset(
-    Offset offset, {
-    DragAreaBuilder? builder,
-    DragTargetNodeInterceptor? interceptor,
-  }) {
-    removeDropTarget();
-
-    Node? node = getNodeInOffset(offset);
-    if (node == null) {
-      return;
-    }
-
-    if (interceptor != null) {
-      node = interceptor(context, node);
-    }
-
-    final selectable = node.selectable;
-    if (selectable == null) {
-      return;
-    }
-
-    final blockRect = selectable.getBlockRect();
-    final startOffset = blockRect.topLeft;
-    final endOffset = blockRect.bottomLeft;
-
-    final renderBox = selectable.context.findRenderObject() as RenderBox;
-    final globalStartOffset = renderBox.localToGlobal(startOffset);
-    final globalEndOffset = renderBox.localToGlobal(endOffset);
-
-    final topDistance = (globalStartOffset - offset).distanceSquared;
-    final bottomDistance = (globalEndOffset - offset).distanceSquared;
-
-    final isCloserToStart = topDistance < bottomDistance;
-
-    _dropTargetEntry = OverlayEntry(
-      builder: (context) {
-        if (builder != null && node != null) {
-          return builder(
-            context,
-            DragAreaBuilderData(
-              targetNode: node,
-              dragOffset: offset,
-            ),
-          );
-        }
-
-        final overlayRenderBox =
-            Overlay.of(context).context.findRenderObject() as RenderBox;
-        final editorRenderBox =
-            selectable.context.findRenderObject() as RenderBox;
-
-        final editorOffset = editorRenderBox.localToGlobal(
-          Offset.zero,
-          ancestor: overlayRenderBox,
-        );
-
-        final indicatorTop =
-            (isCloserToStart ? startOffset.dy : endOffset.dy) + editorOffset.dy;
-
-        final width = blockRect.topRight.dx - startOffset.dx;
-        return Positioned(
-          top: indicatorTop,
-          left: startOffset.dx + editorOffset.dx,
-          child: Container(
-            height: widget.dropTargetStyle.height,
-            width: width,
-            margin: widget.dropTargetStyle.margin,
-            constraints: widget.dropTargetStyle.constraints,
-            decoration: BoxDecoration(
-              borderRadius:
-                  BorderRadius.circular(widget.dropTargetStyle.borderRadius),
-              color: widget.dropTargetStyle.color,
-            ),
-          ),
-        );
-      },
-    );
-
-    Overlay.of(context).insert(_dropTargetEntry!);
-  }
-
-  @override
-  DropTargetRenderData? getDropTargetRenderData(
-    Offset offset, {
-    DragTargetNodeInterceptor? interceptor,
-  }) {
-    Node? node = getNodeInOffset(offset);
-
-    if (node == null) {
-      return null;
-    }
-
-    if (interceptor != null) {
-      node = interceptor(context, node);
-    }
-
-    final selectable = node.selectable;
-    if (selectable == null) {
-      return null;
-    }
-
-    final blockRect = selectable.getBlockRect();
-    final startRect = blockRect.topLeft;
-    final endRect = blockRect.bottomLeft;
-
-    final renderBox = selectable.context.findRenderObject() as RenderBox;
-    final globalStartRect = renderBox.localToGlobal(startRect);
-    final globalEndRect = renderBox.localToGlobal(endRect);
-
-    final topDistance = (globalStartRect - offset).distanceSquared;
-    final bottomDistance = (globalEndRect - offset).distanceSquared;
-
-    final isCloserToStart = topDistance < bottomDistance;
-
-    final dropPath = isCloserToStart ? node.path : node.path.next;
-
-    return DropTargetRenderData(
-      dropPath: dropPath,
-      cursorNode: node,
-    );
   }
 }
