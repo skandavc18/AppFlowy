@@ -9,10 +9,11 @@ import 'dart:io';
 import 'package:appflowy/startup/startup.dart';
 import 'package:appflowy/workspace/application/settings/application_data_storage.dart';
 import 'package:appflowy/workspace/application/sync/sync_files.dart';
+import 'package:appflowy/workspace/application/sync/sync_engine.dart';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
-final Map<String, String> _found = {};
+final Map<(String, String?), String> _found = {};
 const int _rememberAtMost = 4096;
 
 /// Where the file a page recorded at [path] is on this computer.
@@ -26,30 +27,63 @@ String resolveWorkspaceFilePath(String path) => _resolve(path, _dataRoot());
 String resolveWorkspaceFilePathUnder(String path, String? dataRoot) =>
     _resolve(path, dataRoot);
 
+/// The portable sync path, even before the file has arrived on this device.
+String? workspaceFileSyncPath(String path) {
+  final local = _localPath(path);
+  if (local == null) return null;
+  final segments = local
+      .split(RegExp(r'[\\/]+'))
+      .where((segment) => segment.isNotEmpty)
+      .toList();
+  for (var i = segments.length - 2; i >= 0; i--) {
+    if (syncedDataFolders.contains(segments[i])) {
+      final relative = p.posix.joinAll(segments.sublist(i));
+      if (isSafeSyncPath(relative)) return relative;
+    }
+  }
+  return null;
+}
+
+Stream<void> workspaceFileChanges(String Function() source) =>
+    WorkspaceSyncEngine.syncedFilesStream
+        .where((paths) => paths.contains(workspaceFileSyncPath(source())))
+        .map<void>((_) {});
+
+String? _localPath(String path) {
+  final uri = Uri.tryParse(path);
+  if (uri?.isScheme('file') == true) {
+    try {
+      return uri!.toFilePath(
+        windows: Platform.isWindows ||
+            RegExp('^/[a-zA-Z]:/').hasMatch(uri.path) ||
+            uri.host.isNotEmpty && uri.host != 'localhost',
+      );
+    } on UnsupportedError {
+      return null;
+    } on ArgumentError {
+      return null;
+    }
+  }
+  if (uri?.hasScheme == true && !RegExp(r'^[a-zA-Z]:[\\/]').hasMatch(path)) {
+    return null;
+  }
+  return path;
+}
+
 String _resolve(String path, String? dataRoot) {
   if (path.isEmpty) {
     return path;
   }
-  final known = _found[path];
-  if (known != null) {
+  final key = (path, dataRoot);
+  final known = _found[key];
+  if (known != null && _exists(known)) {
     return known;
   }
-  final uri = Uri.tryParse(path);
-  if (uri != null &&
-      (uri.isScheme('http') || uri.isScheme('https') || uri.isScheme('data'))) {
-    return path;
-  }
-
-  var local = path;
-  if (uri != null && uri.isScheme('file')) {
-    try {
-      local = uri.toFilePath(windows: Platform.isWindows);
-    } on UnsupportedError {
-      return path;
-    }
-  }
+  _found.remove(key);
+  final local = _localPath(path);
+  if (local == null) return path;
   if (_exists(local)) {
-    return _remember(path, local);
+    return _remember(key, local);
   }
   if (dataRoot == null || dataRoot.isEmpty) {
     return path;
@@ -68,13 +102,13 @@ String _resolve(String path, String? dataRoot) {
     }
     final candidate = p.joinAll([dataRoot, ...segments.sublist(i)]);
     if (_exists(candidate)) {
-      return _remember(path, candidate);
+      return _remember(key, candidate);
     }
   }
   return path;
 }
 
-String _remember(String path, String found) {
+String _remember((String, String?) path, String found) {
   if (_found.length >= _rememberAtMost) {
     _found.clear();
   }

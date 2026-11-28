@@ -79,11 +79,18 @@ columns, for example `=sum(column("Revenue"))-sum(column("Cost"))`. It uses the
 same view rows as the built-in calculations. Empty cells are excluded from
 aggregates; an empty sum or count is zero, while other empty aggregates report
 an error. The formula is saved with the view and updates when its data changes.
+Mobile grids also show this calculation row beneath their records. Tap a
+calculation cell to choose an aggregate or enter a custom formula.
 
 Copy/pasting a database block in a document makes an independent database copy
 under the destination document, including nested blocks and repeated pastes.
 Cut/paste retains the existing database, and explicit linked-view insertion
 still creates a reference.
+
+Synced local images resolve against the receiving device's data folder,
+including paths originally written on another operating system. Open image
+blocks, galleries, and image previews reload when their synced files arrive
+or change; no page reopen is required.
 
 ### Background workflows on Linux
 

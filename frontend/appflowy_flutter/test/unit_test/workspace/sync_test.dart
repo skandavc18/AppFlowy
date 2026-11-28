@@ -1,10 +1,20 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 
 import 'package:appflowy/core/config/kv.dart';
 import 'package:appflowy/shared/linux_keyring.dart';
 import 'package:appflowy/shared/workspace_file_path.dart';
+import 'package:appflowy/shared/af_image.dart';
+import 'package:appflowy/startup/startup.dart';
+import 'package:appflowy/plugins/document/presentation/editor_plugins/image/custom_image_block_component/custom_image_block_component.dart';
+import 'package:appflowy/plugins/document/presentation/editor_plugins/image/custom_image_block_component/unsupport_image_widget.dart';
+import 'package:appflowy/workspace/application/settings/application_data_storage.dart';
+import 'package:appflowy/workspace/application/settings/appearance/base_appearance.dart';
+import 'package:appflowy/workspace/application/settings/appearance/desktop_appearance.dart';
+import 'package:appflowy_backend/protobuf/flowy-database2/file_entities.pbenum.dart';
+import 'package:appflowy_editor/appflowy_editor.dart';
 import 'package:appflowy/workspace/application/app_password/app_password.dart';
 import 'package:appflowy/workspace/application/backup/backup_policy.dart';
 import 'package:appflowy/workspace/application/providers/connections/provider_secret_store.dart';
@@ -19,6 +29,9 @@ import 'package:appflowy/workspace/application/sync/sync_settings.dart';
 import 'package:appflowy/workspace/application/sync/sync_vault.dart';
 import 'package:appflowy/workspace/application/sync/workspace_bundle_bridge.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter/material.dart';
+import 'package:flowy_infra/theme.dart';
+import 'package:provider/provider.dart';
 import 'package:path/path.dart' as p;
 
 import 'self_hosted_cloud_stand_in.dart';
@@ -749,6 +762,38 @@ void main() {
         '/elsewhere/images/missing.png',
       );
     });
+
+    test(
+        'foreign file URIs preserve special filenames and root-specific caches',
+        () {
+      const source =
+          'file:///C:/Users/source/AppFlowy/images/photo%20%23%25.png';
+      for (final name in ['android', 'linux']) {
+        final data = Directory(p.join(root.path, name));
+        final image = File(p.join(data.path, 'images', 'photo #%.png'))
+          ..createSync(recursive: true)
+          ..writeAsBytesSync([1]);
+        expect(resolveWorkspaceFilePathUnder(source, data.path), image.path);
+        expect(workspaceFileSyncPath(source), 'images/photo #%.png');
+      }
+    });
+
+    test('missing arrivals and removed files are not kept as stale cache hits',
+        () {
+      const source = '/other-device/AppFlowy/images/late.png';
+      expect(resolveWorkspaceFilePathUnder(source, root.path), source);
+      final image = File(p.join(root.path, 'images', 'late.png'))
+        ..createSync(recursive: true)
+        ..writeAsBytesSync([1]);
+      expect(resolveWorkspaceFilePathUnder(source, root.path), image.path);
+      image.deleteSync();
+      expect(resolveWorkspaceFilePathUnder(source, root.path), source);
+      expect(workspaceFileSyncPath(source), 'images/late.png');
+      expect(
+        workspaceFileSyncPath('https://example.test/images/late.png'),
+        isNull,
+      );
+    });
   });
 
   group('packs', () {
@@ -835,6 +880,122 @@ void main() {
           kind: BackupDestinationKind.folder,
           localPath: folder.path,
         );
+
+    for (final block in [false, true]) {
+      testWidgets(
+          '${block ? 'document image' : 'image preview'} appears after sync and reloads changed bytes',
+          (tester) async {
+        final a = _Computer(root, 'a', uid: 1, workspaceId: 'workspace-a');
+        final b = _Computer(root, 'b', uid: 2, workspaceId: 'workspace-b');
+        addTearDown(a.engine.detach);
+        addTearDown(b.engine.detach);
+        await tester.runAsync(() async {
+          await a.attach();
+          await b.attach();
+          await a.engine.startNew(destination());
+          await b.joinSealed(destination());
+          await b.engine.syncNow();
+        });
+        getIt.pushNewScope();
+        getIt.registerSingleton<ApplicationDataStorage>(
+          _ImageStorage(b.data.path),
+        );
+        addTearDown(getIt.popScope);
+        const source = '/other-device/AppFlowy/images/late.png';
+        final node = customImageNode(url: source, width: 64);
+        final editor = EditorState(
+          document: Document(root: pageNode(children: [node])),
+        )
+          ..editorStyle = const EditorStyle.desktop()
+          ..disableSealTimer = true
+          ..editable = false;
+        addTearDown(editor.dispose);
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: DesktopAppearance().getThemeData(
+              AppTheme.fallback,
+              Brightness.light,
+              preferredFontFamily,
+              builtInCodeFontFamily,
+            ),
+            home: Scaffold(
+              body: block
+                  ? Provider<EditorState>.value(
+                      value: editor,
+                      child: CustomImageBlockComponent(node: node),
+                    )
+                  : AFImage(
+                      url: source,
+                      uploadType: FileUploadTypePB.LocalFile,
+                      height: 64,
+                      width: 64,
+                      cacheWidth: 2,
+                      errorBuilder: (_, __, ___) => const Text('image pending'),
+                    ),
+            ),
+          ),
+        );
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 30)),
+        );
+        await tester.pump();
+        expect(
+          block
+              ? find.byType(UnsupportedImageWidget)
+              : find.text('image pending'),
+          findsOneWidget,
+        );
+        for (final color in [Colors.red, Colors.blue]) {
+          await tester.runAsync(() async {
+            final bytes = await _syncImageBytes(color);
+            final image = File(p.join(a.data.path, 'images', 'late.png'));
+            await image.parent.create(recursive: true);
+            await image.writeAsBytes(bytes);
+            await image.setLastModified(
+              DateTime.now().add(
+                color == Colors.blue
+                    ? const Duration(seconds: 2)
+                    : Duration.zero,
+              ),
+            );
+            await a.engine.syncNow();
+            await b.engine.syncNow();
+            await Future<void>.delayed(const Duration(milliseconds: 50));
+          });
+          for (var attempt = 0; attempt < 20; attempt++) {
+            await tester.pump();
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 20)),
+            );
+            final matches = find.byType(RawImage).evaluate();
+            final image = matches.isEmpty ? null : matches.first.widget;
+            if (image is RawImage && image.image != null) {
+              final bytes = await tester.runAsync(
+                () => image.image!.toByteData(),
+              );
+              final pixel = bytes!.buffer.asUint8List().take(4).toList();
+              if (pixel[0] == (color == Colors.red ? 244 : 33) &&
+                  pixel[2] == (color == Colors.red ? 54 : 243)) {
+                break;
+              }
+            }
+          }
+          final rendered = tester.widget<RawImage>(find.byType(RawImage)).image;
+          expect(rendered, isNotNull);
+          final bytes = await tester.runAsync(
+            () => rendered!.toByteData(),
+          );
+          expect(
+            bytes!.buffer.asUint8List().take(4),
+            color == Colors.red ? [244, 67, 54, 255] : [33, 150, 243, 255],
+          );
+          expect(find.byType(UnsupportedImageWidget), findsNothing);
+          expect(find.text('image pending'), findsNothing);
+        }
+        await tester.pumpWidget(const SizedBox.shrink());
+        expect(tester.takeException(), isNull);
+      });
+    }
 
     test('join, merge both ways, keep files, checkpoint and restore', () async {
       final a = _Computer(root, 'a', uid: 1, workspaceId: 'workspace-a');
@@ -1709,7 +1870,8 @@ void main() {
       await b.engine.syncNow();
 
       final arrivedPaths = <Set<String>>[];
-      final sub = WorkspaceSyncEngine.syncedFilesStream.listen(arrivedPaths.add);
+      final sub =
+          WorkspaceSyncEngine.syncedFilesStream.listen(arrivedPaths.add);
       addTearDown(sub.cancel);
 
       a.bridge.add('quick-notes', 'edited on linux');
@@ -1733,6 +1895,10 @@ void main() {
     late SelfHostedCloudStandIn server;
 
     setUp(() async {
+      // Widget binding blocks HTTP by default; this group's server is real loopback I/O.
+      final overrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = overrides);
       root = await Directory.systemTemp.createTemp('sync_self_hosted');
       server = await SelfHostedCloudStandIn.start(
         users: {'me@example.com': 'password'},
@@ -2016,6 +2182,28 @@ void main() {
       b.engine.detach();
     });
   });
+}
+
+Future<List<int>> _syncImageBytes(Color color) async {
+  final recorder = ui.PictureRecorder();
+  Canvas(recorder).drawColor(color, BlendMode.src);
+  final picture = recorder.endRecording();
+  final image = await picture.toImage(2, 2);
+  try {
+    final data = await image.toByteData(format: ui.ImageByteFormat.png);
+    return data!.buffer.asUint8List();
+  } finally {
+    image.dispose();
+    picture.dispose();
+  }
+}
+
+class _ImageStorage extends ApplicationDataStorage {
+  _ImageStorage(this.path);
+  final String path;
+
+  @override
+  String get cachedPath => path;
 }
 
 /// One computer: a workspace held as sets of lines — a CRDT whose merge is a

@@ -1,5 +1,6 @@
 import 'package:appflowy/plugins/database/grid/application/calculations/calculations_bloc.dart';
 import 'package:appflowy/plugins/database/grid/application/grid_bloc.dart';
+import 'package:appflowy/plugins/database/grid/presentation/layout/sizes.dart';
 import 'package:appflowy/plugins/database/grid/presentation/widgets/calculations/calculate_cell.dart';
 import 'package:appflowy/plugins/database/tab_bar/tab_bar_view.dart';
 import 'package:flutter/material.dart';
@@ -10,10 +11,14 @@ class GridCalculationsRow extends StatelessWidget {
     super.key,
     required this.viewId,
     this.includeDefaultInsets = true,
+    this.isMobile = false,
+    this.isEditable = true,
   });
 
   final String viewId;
   final bool includeDefaultInsets;
+  final bool isMobile;
+  final bool isEditable;
 
   @override
   Widget build(BuildContext context) {
@@ -26,8 +31,13 @@ class GridCalculationsRow extends StatelessWidget {
       )..add(const CalculationsEvent.started()),
       child: BlocBuilder<CalculationsBloc, CalculationsState>(
         builder: (context, state) {
-          final padding =
-              context.read<DatabasePluginWidgetBuilderSize>().horizontalPadding;
+          final padding = !includeDefaultInsets
+              ? 0.0
+              : isMobile
+                  ? GridSize.horizontalHeaderPadding
+                  : context
+                      .read<DatabasePluginWidgetBuilderSize>()
+                      .horizontalPadding;
           return Padding(
             padding: includeDefaultInsets
                 ? EdgeInsets.symmetric(horizontal: padding)
@@ -39,11 +49,17 @@ class GridCalculationsRow extends StatelessWidget {
                     key: Key(
                       '${field.id}-${state.calculationsByFieldId[field.id]?.id}',
                     ),
-                    width: field.width!.toDouble(),
+                    width: isMobile
+                        ? GridSize.mobileNewPropertyButtonWidth
+                        : field.width!.toDouble(),
                     fieldInfo: field,
                     calculation: state.calculationsByFieldId[field.id],
+                    isMobile: isMobile,
+                    isEditable: isEditable,
                   ),
                 ),
+                if (isMobile)
+                  SizedBox(width: GridSize.mobileNewPropertyButtonWidth),
               ],
             ),
           );

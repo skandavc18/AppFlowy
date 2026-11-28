@@ -184,6 +184,7 @@ class CustomImageBlockComponentState extends State<CustomImageBlockComponent>
 
   bool alwaysShowMenu = false;
   DocumentBloc? _documentBloc;
+  late final StreamSubscription<void> _fileChanges;
 
   bool get _canFindImage =>
       mounted &&
@@ -204,6 +205,12 @@ class CustomImageBlockComponentState extends State<CustomImageBlockComponent>
   void initState() {
     super.initState();
     _documentBloc = context.read<DocumentBloc?>();
+    _fileChanges = workspaceFileChanges(() {
+      final source = node.attributes[CustomImageBlockKeys.url];
+      return source is String ? source : '';
+    }).listen((_) {
+      if (mounted) setState(() {});
+    });
   }
 
   void requestCaptionFocus() => captionFocusRequest.value++;
@@ -213,6 +220,7 @@ class CustomImageBlockComponentState extends State<CustomImageBlockComponent>
     showActionsNotifier.dispose();
     imageStateNotifier.dispose();
     captionFocusRequest.dispose();
+    unawaited(_fileChanges.cancel());
     super.dispose();
   }
 
@@ -250,10 +258,9 @@ class CustomImageBlockComponentState extends State<CustomImageBlockComponent>
       child = const UnsupportedImageWidget();
     } else {
       menuIsDocked = hasHoverMenu;
-      final uri = Uri.tryParse(src);
       child = ResizableImage(
-        src: imageType == CustomImageType.local && uri?.isScheme('file') == true
-            ? File.fromUri(uri!).path
+        src: imageType == CustomImageType.local
+            ? resolveWorkspaceFilePath(src)
             : src,
         width: width,
         height: height,
@@ -620,11 +627,7 @@ bool isValidImageBlockSource(dynamic source) {
         uri.userInfo.isEmpty;
   }
   try {
-    final file = uri?.isScheme('file') == true
-        ? File.fromUri(uri!)
-        : File(resolveWorkspaceFilePath(source));
-    return file.existsSync() ||
-        File(resolveWorkspaceFilePath(file.path)).existsSync();
+    return File(resolveWorkspaceFilePath(source)).existsSync();
   } on ArgumentError {
     return false;
   } on FileSystemException {

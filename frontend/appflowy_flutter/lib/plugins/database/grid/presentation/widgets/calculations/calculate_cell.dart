@@ -1,5 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'package:appflowy/generated/locale_keys.g.dart';
+import 'package:appflowy/mobile/presentation/bottom_sheet/bottom_sheet.dart';
 import 'package:appflowy/plugins/database/application/calculations/calculation_type_ext.dart';
 import 'package:appflowy/plugins/database/application/calculations/calculations_service.dart';
 import 'package:appflowy/plugins/database/application/field/field_info.dart';
@@ -11,10 +14,12 @@ import 'package:appflowy/plugins/database/grid/presentation/widgets/calculations
 import 'package:appflowy/plugins/database/grid/presentation/widgets/calculations/custom_calculation_dialog.dart';
 import 'package:appflowy/plugins/database/grid/presentation/widgets/calculations/remove_calculation_button.dart';
 import 'package:appflowy/shared/patterns/common_patterns.dart';
+import 'package:appflowy/shared/editor_surface_style.dart';
 import 'package:appflowy_backend/protobuf/flowy-database2/calculation_entities.pb.dart';
 import 'package:appflowy_backend/protobuf/flowy-database2/field_entities.pbenum.dart';
 import 'package:appflowy_backend/protobuf/flowy-database2/number_entities.pb.dart';
 import 'package:flowy_infra/theme_extension.dart';
+import 'package:easy_localization/easy_localization.dart';
 import 'package:flowy_infra_ui/flowy_infra_ui.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -25,11 +30,15 @@ class CalculateCell extends StatefulWidget {
     required this.fieldInfo,
     required this.width,
     this.calculation,
+    this.isMobile = false,
+    this.isEditable = true,
   });
 
   final FieldInfo fieldInfo;
   final double width;
   final CalculationPB? calculation;
+  final bool isMobile;
+  final bool isEditable;
 
   @override
   State<CalculateCell> createState() => _CalculateCellState();
@@ -74,6 +83,25 @@ class _CalculateCellState extends State<CalculateCell> {
   @override
   Widget build(BuildContext context) {
     final prefix = _prefixFromFieldType(widget.fieldInfo.fieldType);
+    final content = widget.calculation != null
+        ? _showCalculateValue(context, prefix)
+        : CalculationSelector(
+            isSelected: isSelected,
+            alwaysVisible: widget.isMobile,
+          );
+
+    if (widget.isMobile) {
+      return SizedBox(
+        height: 48,
+        width: widget.width,
+        child: InkWell(
+          onTap: widget.isEditable
+              ? () => unawaited(_showMobileCalculations())
+              : null,
+          child: content,
+        ),
+      );
+    }
 
     return SizedBox(
       height: 35,
@@ -105,38 +133,7 @@ class _CalculateCellState extends State<CalculateCell> {
                       (type) => CalculationTypeItem(
                         type: type,
                         onTap: () {
-                          if (type == CalculationType.Custom) {
-                            final viewId =
-                                context.read<CalculationsBloc>().viewId;
-                            showDialog<void>(
-                              context: context,
-                              barrierDismissible: false,
-                              builder: (_) => CustomCalculationDialog(
-                                initialFormula: widget
-                                            .calculation?.formula.isNotEmpty ==
-                                        true
-                                    ? widget.calculation!.formula
-                                    : '=sum(column(${jsonEncode(widget.fieldInfo.name)}))',
-                                onSave: (formula) =>
-                                    CalculationsBackendService(viewId: viewId)
-                                        .updateCalculation(
-                                  widget.fieldInfo.id,
-                                  CalculationType.Custom,
-                                  calculationId: widget.calculation?.id,
-                                  formula: formula,
-                                ),
-                              ),
-                            );
-                          } else if (type !=
-                              widget.calculation?.calculationType) {
-                            context.read<CalculationsBloc>().add(
-                                  CalculationsEvent.updateCalculationType(
-                                    widget.fieldInfo.id,
-                                    type,
-                                    calculationId: widget.calculation?.id,
-                                  ),
-                                );
-                          }
+                          unawaited(_selectCalculation(type));
                         },
                       ),
                     ),
@@ -144,11 +141,85 @@ class _CalculateCellState extends State<CalculateCell> {
             ),
           );
         },
-        child: widget.calculation != null
-            ? _showCalculateValue(context, prefix)
-            : CalculationSelector(isSelected: isSelected),
+        child: content,
       ),
     );
+  }
+
+  Future<void> _selectCalculation(CalculationType type) async {
+    final bloc = context.read<CalculationsBloc>();
+    if (type == CalculationType.Custom) {
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder: (_) => CustomCalculationDialog(
+          initialFormula: widget.calculation?.formula.isNotEmpty == true
+              ? widget.calculation!.formula
+              : '=sum(column(${jsonEncode(widget.fieldInfo.name)}))',
+          onSave: (formula) =>
+              CalculationsBackendService(viewId: bloc.viewId).updateCalculation(
+            widget.fieldInfo.id,
+            CalculationType.Custom,
+            calculationId: widget.calculation?.id,
+            formula: formula,
+          ),
+        ),
+      );
+    } else if (type != widget.calculation?.calculationType) {
+      bloc.add(
+        CalculationsEvent.updateCalculationType(
+          widget.fieldInfo.id,
+          type,
+          calculationId: widget.calculation?.id,
+        ),
+      );
+    }
+  }
+
+  Future<void> _showMobileCalculations() async {
+    final bloc = context.read<CalculationsBloc>();
+    final type = await showMobileBottomSheet<CalculationType>(
+      context,
+      showDragHandle: true,
+      showDivider: false,
+      enableScrollable: true,
+      backgroundColor: EditorSurfaceStyle.canvasBackground(context),
+      constraints: BoxConstraints(
+        maxHeight: MediaQuery.sizeOf(context).height * 0.8,
+      ),
+      builder: (sheetContext) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (widget.calculation != null)
+            ListTile(
+              minTileHeight: 48,
+              visualDensity: VisualDensity.standard,
+              title: Text(LocaleKeys.grid_calculationTypeLabel_none.tr()),
+              onTap: () {
+                bloc.add(
+                  CalculationsEvent.removeCalculation(
+                    widget.fieldInfo.id,
+                    widget.calculation!.id,
+                  ),
+                );
+                Navigator.of(sheetContext).pop();
+              },
+            ),
+          ...widget.fieldInfo.fieldType.calculationsForFieldType().map(
+                (type) => ListTile(
+                  minTileHeight: 48,
+                  visualDensity: VisualDensity.standard,
+                  title: Text(type.label),
+                  selected: type == widget.calculation?.calculationType,
+                  onTap: () => Navigator.of(sheetContext).pop(type),
+                ),
+              ),
+        ],
+      ),
+    );
+    if (mounted && type != null) {
+      await _selectCalculation(type);
+    }
   }
 
   Widget _showCalculateValue(BuildContext context, String? prefix) {

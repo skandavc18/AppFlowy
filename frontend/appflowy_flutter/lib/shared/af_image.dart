@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 
 import 'package:appflowy/shared/appflowy_network_image.dart';
+import 'package:appflowy/shared/workspace_file_path.dart';
 import 'package:appflowy_backend/protobuf/flowy-database2/file_entities.pbenum.dart';
 import 'package:appflowy_backend/protobuf/flowy-user/user_profile.pb.dart';
 
@@ -62,17 +64,8 @@ class AFImage extends StatelessWidget {
         errorBuilder: _error,
       );
     } else if (uploadType == FileUploadTypePB.LocalFile) {
-      final File file;
-      try {
-        final uri = Uri.tryParse(url);
-        // Do not URI-decode raw local paths: '#' and '%' may be literal names.
-        file =
-            uri != null && uri.isScheme('file') ? File.fromUri(uri) : File(url);
-      } on Object catch (error, stackTrace) {
-        return _error(context, error, stackTrace);
-      }
-      child = Image.file(
-        file,
+      child = WorkspaceFileImage(
+        source: url,
         height: height,
         width: width,
         fit: fit,
@@ -105,4 +98,77 @@ class AFImage extends StatelessWidget {
 
     return child;
   }
+}
+
+class WorkspaceFileImage extends StatefulWidget {
+  const WorkspaceFileImage({
+    super.key,
+    required this.source,
+    this.height,
+    this.width,
+    this.fit = BoxFit.cover,
+    this.isAntiAlias = false,
+    this.cacheWidth,
+    this.cacheHeight,
+    this.errorBuilder,
+    this.frameBuilder,
+  });
+
+  final String source;
+  final double? height;
+  final double? width;
+  final BoxFit fit;
+  final bool isAntiAlias;
+  final int? cacheWidth;
+  final int? cacheHeight;
+  final ImageErrorWidgetBuilder? errorBuilder;
+  final ImageFrameBuilder? frameBuilder;
+
+  @override
+  State<WorkspaceFileImage> createState() => _WorkspaceFileImageState();
+}
+
+class _WorkspaceFileImageState extends State<WorkspaceFileImage> {
+  late final StreamSubscription<void> _fileChanges;
+  int _revision = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _fileChanges = workspaceFileChanges(() => widget.source).listen(
+      (_) => unawaited(_reload()),
+    );
+  }
+
+  Future<void> _reload() async {
+    final source = widget.source;
+    await ResizeImage.resizeIfNeeded(
+      widget.cacheWidth,
+      widget.cacheHeight,
+      FileImage(File(resolveWorkspaceFilePath(source))),
+    ).evict();
+    if (mounted && widget.source == source) {
+      setState(() => _revision++);
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_fileChanges.cancel());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Image.file(
+        File(resolveWorkspaceFilePath(widget.source)),
+        key: ValueKey((resolveWorkspaceFilePath(widget.source), _revision)),
+        height: widget.height,
+        width: widget.width,
+        fit: widget.fit,
+        isAntiAlias: widget.isAntiAlias,
+        cacheWidth: widget.cacheWidth,
+        cacheHeight: widget.cacheHeight,
+        errorBuilder: widget.errorBuilder,
+        frameBuilder: widget.frameBuilder,
+      );
 }

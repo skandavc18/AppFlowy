@@ -12,9 +12,11 @@ class CalculationSelector extends StatefulWidget {
   const CalculationSelector({
     super.key,
     required this.isSelected,
+    this.alwaysVisible = false,
   });
 
   final bool isSelected;
+  final bool alwaysVisible;
 
   @override
   State<CalculationSelector> createState() => _CalculationSelectorState();
@@ -33,7 +35,8 @@ class _CalculationSelectorState extends State<CalculationSelector> {
       onExit: (_) => _setHovering(false),
       child: AnimatedOpacity(
         duration: const Duration(milliseconds: 100),
-        opacity: widget.isSelected || _isHovering ? 1 : 0,
+        opacity:
+            widget.alwaysVisible || widget.isSelected || _isHovering ? 1 : 0,
         child: FlowyButton(
           radius: BorderRadius.zero,
           hoverColor: AFThemeExtension.of(context).lightGreyHover,

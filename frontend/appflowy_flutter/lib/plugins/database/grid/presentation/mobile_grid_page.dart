@@ -25,6 +25,7 @@ import 'package:linked_scroll_controller/linked_scroll_controller.dart';
 import 'grid_scroll.dart';
 import 'layout/sizes.dart';
 import 'widgets/header/mobile_grid_header.dart';
+import 'widgets/calculations/calculations_row.dart';
 import 'widgets/mobile_fab.dart';
 import 'widgets/row/mobile_row.dart';
 
@@ -333,9 +334,20 @@ class _GridRows extends StatelessWidget {
       },
       itemCount: state.rowInfos.length,
       itemBuilder: (context, index) => children[index],
-      footer: Padding(
-        padding: GridSize.footerContentInsets,
-        child: _AddRowButton(),
+      footer: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          GridCalculationsRow(
+            viewId: viewId,
+            isMobile: true,
+            isEditable:
+                context.read<PageAccessLevelBloc?>()?.state.isEditable ?? false,
+          ),
+          Padding(
+            padding: GridSize.footerContentInsets,
+            child: _AddRowButton(),
+          ),
+        ],
       ),
     );
   }

@@ -12,6 +12,7 @@ import 'package:appflowy/plugins/document/presentation/editor_plugins/image/ocr/
 import 'package:appflowy/plugins/document/presentation/editor_plugins/media/media_actions.dart';
 import 'package:appflowy/plugins/document/presentation/editor_plugins/media/resizable_media.dart';
 import 'package:appflowy/shared/appflowy_network_image.dart';
+import 'package:appflowy/shared/af_image.dart';
 import 'package:appflowy/shared/viewer_card.dart';
 import 'package:appflowy/shared/workspace_file_path.dart';
 import 'package:appflowy_backend/protobuf/flowy-user/protobuf.dart';
@@ -252,9 +253,15 @@ class _ResizableImageState extends State<ResizableImage> {
       child = _cacheImage!;
     } else {
       // load local file
-      _cacheImage ??= Image.file(
-        File(resolveWorkspaceFilePath(src)),
+      _cacheImage ??= WorkspaceFileImage(
+        source: src,
         fit: fit,
+        frameBuilder: (_, child, frame, __) {
+          if (frame != null) {
+            _reportState(src, type, ResizableImageState.loaded);
+          }
+          return child;
+        },
         errorBuilder: (_, error, __) {
           _reportState(src, type, ResizableImageState.failed);
           return _ImageLoadFailedWidget(
